@@ -2,15 +2,16 @@
 import { describe, expect, it } from "vitest";
 import { readdirSync } from "node:fs";
 import { join } from "node:path";
-import { AUDIO_EXTENSIONS, kitSample, kitsFound, noteSlot, parseKitFile, readKits, SLOT_NAMES, slotNote } from "./drumKits";
+import { AUDIO_EXTENSIONS, kitSample, kitsFound, letter, noteSlot, parseKitFile, readKits, SLOT_NAMES, slotNote } from "./drumKits";
 
 describe("the drum kits", () => {
-  it("reads the kit and the slot from a name's first two characters, in hexadecimal, either case", () => {
-    expect(parseKitFile("music/drumkits/00 kick.wav")).toEqual({ kit: 0, slot: 0 });
-    expect(parseKitFile("26_closed-hat.wav")).toEqual({ kit: 2, slot: 6 });
-    expect(parseKitFile("fA.wav")).toEqual({ kit: 15, slot: 10 });
-    expect(parseKitFile("B3-clap.aif")).toEqual({ kit: 11, slot: 3 });
-    for (const bad of ["kick.wav", "0 kick.wav", "001 kick.wav", "00kick.wav", "G0.wav"]) expect(parseKitFile(bad), bad).toBeNull();
+  it("reads the kit and the slot from a name's first two letters, A to P, either case", () => {
+    expect(parseKitFile("music/drumkits/AA kick.wav")).toEqual({ kit: 0, slot: 0 }); // (the composer's: the first kit's kick)
+    expect(parseKitFile("CG_closed-hat.wav")).toEqual({ kit: 2, slot: 6 }); // (the third kit's closed hi-hat)
+    expect(parseKitFile("pK.wav")).toEqual({ kit: 15, slot: 10 });
+    expect(parseKitFile("LD-clap.aif")).toEqual({ kit: 11, slot: 3 });
+    for (const bad of ["kick.wav", "A kick.wav", "AAA kick.wav", "AAkick.wav", "QA.wav", "AQ.wav", "00 kick.wav", "26.wav"]) expect(parseKitFile(bad), bad).toBeNull();
+    expect([letter(0), letter(2), letter(15)]).toEqual(["A", "C", "P"]);
   });
 
   it("puts slot n on General MIDI's drum note 36 + n", () => {
@@ -19,14 +20,14 @@ describe("the drum kits", () => {
     expect([SLOT_NAMES[0], SLOT_NAMES[6], SLOT_NAMES[10]]).toEqual(["kick", "closed hi-hat", "open hi-hat"]);
   });
 
-  it("plays kit 0's sample where a kit has none, and names what doesn't fit", () => {
-    const kits = readKits(["00 kick.wav", "02 snare.wav", "20 big kick.wav", "20 other kick.wav", "kick.wav"], f => f);
-    expect(kitSample(kits, 2, 0)).toBe("20 big kick.wav");
-    expect(kitSample(kits, 2, 2)).toBe("02 snare.wav");
+  it("plays kit A's sample where a kit has none, and names what doesn't fit", () => {
+    const kits = readKits(["AA kick.wav", "AC snare.wav", "CA big kick.wav", "CA other kick.wav", "kick.wav"], f => f);
+    expect(kitSample(kits, 2, 0)).toBe("CA big kick.wav");
+    expect(kitSample(kits, 2, 2)).toBe("AC snare.wav");
     expect(kitSample(kits, 2, 6)).toBeUndefined();
     expect(kitsFound(kits)).toEqual([0, 2]);
     expect(kits.problems).toHaveLength(2);
-    expect(kits.problems.join("\n")).toMatch(/20 other kick\.wav: kit 2 slot 0 already has 20 big kick\.wav/);
+    expect(kits.problems.join("\n")).toMatch(/CA other kick\.wav: kit C slot A already has CA big kick\.wav/);
     expect(kits.problems.join("\n")).toMatch(/^kick\.wav: its name must start/m);
   });
 

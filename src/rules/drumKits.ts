@@ -1,7 +1,8 @@
-// The drum kits (docs/notes/drumkits.md; the composer, 2026-12-03): sample files in music/drumkits/, each named by two hexadecimal
-// characters, the kit (0-F) then its slot (0-F), anything after them ignored ("00 kick.wav" kit 0's kick, "26 closed hat.wav"
-// kit 2's closed hi-hat). Slot n is General MIDI drum note 36 + n (C1 the kick, F#1 the closed hi-hat). A kit missing a slot
-// plays kit 0's (the full base kit: other kits need only the sounds that differ). Plain rules: no Web Audio here.
+// The drum kits (docs/notes/drumkits.md; the composer, 2026-12-03): sample files in music/drumkits/, each named by two letters,
+// the kit (A-P) then its slot (A-P), anything after them ignored ("AA kick.wav" kit A's kick, "CG closed hat.wav" kit C's closed
+// hi-hat; letters rather than hexadecimal "so they look more organised in the folder", the composer, 2026-12-03). Kits and slots
+// are numbered from 0 in the code (A is 0). Slot n is General MIDI drum note 36 + n (C1 the kick, F#1 the closed hi-hat). A kit
+// missing a slot plays kit A's (the full base kit: other kits need only the sounds that differ). Plain rules: no Web Audio here.
 
 /** Slots a kit has, and kits there can be. */
 export const SLOTS = 16;
@@ -18,10 +19,14 @@ export const SLOT_NAMES = [
 /** The audio files the folder takes (by extension, any case). */
 export const AUDIO_EXTENSIONS = ["wav", "aif", "aiff", "flac", "ogg", "mp3", "m4a"] as const;
 
-/** A file's kit and slot from its name (a path's last part), or null if it doesn't start with two hexadecimal characters. */
+/** A kit's or slot's letter (0 is A, 15 is P), and back (either case; null if not A-P). */
+export const letter = (n: number) => String.fromCharCode(65 + n);
+const fromLetter = (c: string): number | null => { const n = c.toUpperCase().charCodeAt(0) - 65; return n >= 0 && n < 16 ? n : null; };
+
+/** A file's kit and slot from its name (a path's last part), or null if it doesn't start with two letters A-P on their own. */
 export function parseKitFile(path: string): { kit: number; slot: number } | null {
-  const name = path.slice(path.lastIndexOf("/") + 1), m = /^([0-9a-f])([0-9a-f])(?![0-9a-z])/i.exec(name);
-  return m ? { kit: parseInt(m[1], 16), slot: parseInt(m[2], 16) } : null;
+  const name = path.slice(path.lastIndexOf("/") + 1), m = /^([a-p])([a-p])(?![0-9a-z])/i.exec(name);
+  return m ? { kit: fromLetter(m[1])!, slot: fromLetter(m[2])! } : null;
 }
 
 /** A slot's MIDI note, and the slot a MIDI note plays (null outside the 16). */
@@ -38,17 +43,15 @@ export function readKits<F>(list: F[], pathOf: (f: F) => string): DrumKits<F> {
   const sorted = [...list].sort((a, b) => pathOf(a).localeCompare(pathOf(b)));
   for (const f of sorted) {
     const p = pathOf(f), name = p.slice(p.lastIndexOf("/") + 1), at = parseKitFile(p);
-    if (!at) { problems.push(`${name}: its name must start with the kit and slot, two characters 0-9 or A-F (e.g. "00 kick.wav")`); continue; }
+    if (!at) { problems.push(`${name}: its name must start with the kit and slot, two letters A-P, then a space, underscore, dash or dot (e.g. "AA kick.wav")`); continue; }
     const had = files[at.kit][at.slot];
-    if (had !== undefined) { const h = pathOf(had); problems.push(`${name}: kit ${hex(at.kit)} slot ${hex(at.slot)} already has ${h.slice(h.lastIndexOf("/") + 1)}`); continue; }
+    if (had !== undefined) { const h = pathOf(had); problems.push(`${name}: kit ${letter(at.kit)} slot ${letter(at.slot)} already has ${h.slice(h.lastIndexOf("/") + 1)}`); continue; }
     files[at.kit][at.slot] = f;
   }
   return { files, problems };
 }
 
-const hex = (n: number) => n.toString(16).toUpperCase();
-
-/** The file to play for kit `kit`'s slot `slot`: its own, else kit 0's, else undefined. */
+/** The file to play for kit `kit`'s slot `slot`: its own, else kit A's (0), else undefined. */
 export function kitSample<F>(kits: DrumKits<F>, kit: number, slot: number): F | undefined {
   return kits.files[kit]?.[slot] ?? kits.files[0]?.[slot];
 }

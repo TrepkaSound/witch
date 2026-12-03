@@ -6,10 +6,10 @@ const FOUND = import.meta.glob("../../../music/drumkits/*.{wav,WAV,aif,AIF,aiff,
 
 export interface KitFile { path: string; url: string }
 
-/** The folder's files as kits (paths as "music/drumkits/00 kick.wav"), and what's wrong with their names. */
+/** The folder's files as kits (paths as "music/drumkits/AA kick.wav"), and what's wrong with their names. */
 export const drumKitFiles: DrumKits<KitFile> = readKits(Object.entries(FOUND).map(([k, url]) => ({ path: k.replace(/^(\.\.\/)+/, ""), url })), f => f.path);
 
-/** The kits' samples decoded: `sample(kit, slot)` the buffer to play (kit 0's where the kit has none), once `ready` resolves. */
+/** The kits' samples decoded: `sample(kit, slot)` the buffer to play (kit A's where the kit has none), once `ready` resolves. */
 export class DrumKitSamples {
   private buffers = new Map<string, AudioBuffer>();
   /** What couldn't be used: names that don't fit, and files that wouldn't decode (each also on the console). */
@@ -26,7 +26,7 @@ export class DrumKitSamples {
     })).then(() => { for (const p of this.problems) console.warn(`drum kits: ${p}`); });
   }
 
-  /** The decoded sample for kit `kit`'s slot `slot` (0-15 each), kit 0's in its place, or null (none, or not loaded yet). */
+  /** The decoded sample for kit `kit`'s slot `slot` (0-15 each: A is 0), kit A's in its place, or null (none, or not loaded yet). */
   sample(kit: number, slot: number): AudioBuffer | null {
     const f = kitSample(this.kits, kit, slot);
     return (f && this.buffers.get(f.path)) ?? null;
