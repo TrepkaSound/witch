@@ -81,7 +81,7 @@ export default defineConfig({
   base: "./",
   define: define(),
   // (two pages: the game, and the sea chart: chart.html, wave 2 part C)
-  build: { target: "es2022", chunkSizeWarningLimit: 1200, rollupOptions: { input: { main: "index.html", chart: "chart.html", treehouseEditor: "treehouse-editor.html" } } },
+  build: { target: "es2022", chunkSizeWarningLimit: 1200, rollupOptions: { input: { main: "index.html", chart: "chart.html", treehouseEditor: "treehouse-editor.html", synthLab: "synth-lab.html" } } },
   plugins: plugins(),
   worker: worker(),
   test: { reporters: process.env.GITHUB_ACTIONS === "true" ? ["default", "./tools/ci/vitest-reporter.mjs"] : ["default"], maxWorkers: availableParallelism(),
