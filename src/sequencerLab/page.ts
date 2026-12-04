@@ -1,16 +1,21 @@
 // The sequencer dashboard (sequencer.html; docs/notes/sequencer.md; the composer, 2026-12-03: "very simple to start with, but
 // enough to test playing midi blocks for drums, bass, melodies etc alongside each other, and a basic mixer for these channels"):
 // transport, channel strips (source, block, volume, pan, reverb send, mute, solo, meter), the hall reverb's return, the sidechain
-// bus (amount, release, how much it's turning down) and a master with a clip light. Remembered on this browser.
+// bus (amount, release, how much it's turning down) and a master with a clip light. Remembered on this browser. A tune (music/tunes/)
+// replaces the channels with its section's parts, each choosing its variations by the intensity, in the key chosen.
 import { DrumKitSamples, drumKitFiles } from "../platform/audio/drumKits";
 import { loadMidiBlocks } from "../platform/audio/midiBlocks";
 import { INIT_PATCH, type SynthPatch } from "../platform/audio/monosynth";
 import { Sequencer } from "../platform/audio/sequencer";
+import { loadTunes, type Tune, type TunePart } from "../platform/audio/tunes";
 import { REVERB_DEFAULTS, SIDECHAIN_DEFAULTS, type ReverbSettings, type SidechainSettings } from "../platform/audio/sequencerBuses";
 import { FADER_MAX, FADER_MIN, peakOf, type Channel, type ChannelSettings, type Source } from "../platform/audio/sequencerChannel";
 import { kitsFound, letter } from "../rules/drumKits";
 import { REVERB, SIDECHAIN } from "../rules/mixer";
 import { barAndBeat } from "../rules/sequencer";
+import { keyShift } from "../rules/tunePlayer";
+import { NOTE_NAMES } from "../rules/tunes";
+import { patchEditor } from "../synthLab/editor";
 import { PRESETS } from "../synthLab/presets";
 
 const STORE = "witch.sequencer";
@@ -22,10 +27,16 @@ const el = <K extends keyof HTMLElementTagNameMap>(tag: K, attrs: Record<string,
   return e;
 };
 
-interface Saved { tempo: number; master: number; channels: ChannelSettings[]; sidechain: SidechainSettings; reverb: ReverbSettings }
+/** A tune playing: its folder, section, the intensity (0-1) and the key's root chosen (null: as written). */
+interface TuneChoice { folder: string; section: string; intensity: number; root: number | null }
+interface Saved {
+  tempo: number; master: number; channels: ChannelSettings[]; sidechain: SidechainSettings; reverb: ReverbSettings;
+  /** null: the channels above, looping blocks; else a tune, its channels' mix kept by "folder/part" */
+  tune: TuneChoice | null; tuneMix: Record<string, ChannelSettings>;
+}
 const preset = (name: string) => ({ ...(PRESETS.find(p => p.name === name) ?? INIT_PATCH) });
 const off = { volume: 0, pan: 0, mute: false, solo: false, send: FADER_MIN };
-const DEFAULTS: Saved = { tempo: 124, master: 0, sidechain: SIDECHAIN_DEFAULTS, reverb: REVERB_DEFAULTS, channels: [
+const DEFAULTS: Saved = { tempo: 124, master: 0, sidechain: SIDECHAIN_DEFAULTS, reverb: REVERB_DEFAULTS, tune: null, tuneMix: {}, channels: [
   { ...off, name: "Drums", source: { kind: "drums", kit: 0 }, block: "Coven house 1" },
   { ...off, name: "Bass", source: { kind: "synth", patch: preset("Acid bass") }, block: null },
   { ...off, name: "Melody", source: { kind: "synth", patch: preset("Fifths lead") }, block: null, volume: -6 },
@@ -43,33 +54,130 @@ function load(): Saved {
 const saved = load();
 let seq: Sequencer | null = null;
 const save = () => {
-  if (seq) saved.channels = seq.channels.map(c => c.settings);
+  const t = playingTune();
+  if (seq && t) for (const c of seq.channels) { if (c.part !== null) saved.tuneMix[`${t.tune.folder}/${t.parts[c.part].part}`] = c.settings; }
+  else if (seq) saved.channels = seq.channels.map(c => c.settings);
   try { localStorage.setItem(STORE, JSON.stringify(saved)); } catch { /* storage refused */ }
 };
 /** The synth lab's saved patches (synth-lab.html keeps them on this browser). */
+const LAB = "witch.synthLab";
 function myPatches(): SynthPatch[] {
-  try { return (JSON.parse(localStorage.getItem("witch.synthLab") ?? "null") as { mine?: SynthPatch[] } | null)?.mine ?? []; } catch { return []; }
+  try { return (JSON.parse(localStorage.getItem(LAB) ?? "null") as { mine?: SynthPatch[] } | null)?.mine ?? []; } catch { return []; }
 }
+/** A patch kept with the synth lab's own (read afresh, so a synth lab open in another tab loses nothing). */
+function keepInLab(p: SynthPatch): void {
+  try {
+    const lab = (JSON.parse(localStorage.getItem(LAB) ?? "null") ?? {}) as { mine?: SynthPatch[] };
+    lab.mine = [...(lab.mine ?? []).filter(m => m.name !== p.name), p];
+    localStorage.setItem(LAB, JSON.stringify(lab));
+  } catch { /* storage refused */ }
+}
+/** The same sound (a patch saved before a knob was added gets that knob's default). */
+const samePatch = (a: SynthPatch, b: SynthPatch) => JSON.stringify({ ...INIT_PATCH, ...a }) === JSON.stringify({ ...INIT_PATCH, ...b });
 
 // ---- starting: the sound needs a press first ----
 let starting: Promise<Sequencer> | null = null;
 function start(): Promise<Sequencer> {
   starting ??= (async () => {
     const ctx = new AudioContext({ latencyHint: "interactive" });
-    const kits = new DrumKitSamples(ctx), { blocks, problems } = await loadMidiBlocks();
+    const kits = new DrumKitSamples(ctx), [{ blocks, problems }, found] = await Promise.all([loadMidiBlocks(), loadTunes()]);
     await kits.ready;
+    tunes = found.tunes;
     const s = new Sequencer(ctx, kits, blocks);
     s.tempo = saved.tempo; s.setMaster(saved.master);
     await s.start(); s.setSidechain(saved.sidechain); s.setReverb(saved.reverb);
-    for (const c of saved.channels) await s.addChannel(c);
     seq = s;
-    $("#problems").textContent = [...kits.problems.map(p => `Drum kits: ${p}`), ...problems.map(p => `MIDI: ${p}`)].join("\n");
+    loadProblems = [...kits.problems.map(p => `Drum kits: ${p}`), ...problems.map(p => `MIDI: ${p}`), ...found.problems.map(p => `Tunes: ${p}`)];
+    await buildChannels();
     $("#start").hidden = true;
     render(); requestAnimationFrame(meters);
     return s;
   })();
   return starting;
 }
+
+// ---- tunes (music/tunes/; rules/tunes.ts, rules/tunePlayer.ts) ----
+let tunes: Tune[] = [], loadProblems: string[] = [];
+/** The tune playing, its section's parts, or null (the channels loop blocks). */
+function playingTune(): { tune: Tune; parts: TunePart[] } | null {
+  const c = saved.tune, tune = c && tunes.find(t => t.folder === c.folder), parts = tune?.sections.get(c!.section);
+  return tune && parts ? { tune, parts } : null;
+}
+const sameSource = (a: Source, b: Source) => a.kind === b.kind && (a.kind === "drums" ? a.kit === (b as typeof a).kit : samePatch(a.patch, (b as typeof a).patch));
+/** The sound a part's file names: "kitA" a drum kit; else a synth patch by name (the synth lab's saved ones, then the presets;
+ *  capitals don't matter); missing, the init patch under that name. */
+function partSource(patch: string): { source: Source; missing: boolean } {
+  const kit = /^kit\s*([a-p])$/i.exec(patch);
+  if (kit) return { source: { kind: "drums", kit: kit[1].toUpperCase().charCodeAt(0) - 65 }, missing: false };
+  const find = (list: SynthPatch[]) => list.find(p => p.name.toLowerCase() === patch.toLowerCase());
+  const found = find(myPatches()) ?? find(PRESETS);
+  return { source: { kind: "synth", patch: { ...(found ?? INIT_PATCH), name: found?.name ?? patch } }, missing: !found };
+}
+/** A part's channel: its mix as last left, its sound the file's patch unless you changed or edited it here. */
+function partSettings(folder: string, p: TunePart): { settings: ChannelSettings; missing: boolean } {
+  const kept = saved.tuneMix[`${folder}/${p.part}`], { source, missing } = partSource(p.patch);
+  const stand = { kind: "synth" as const, patch: { ...INIT_PATCH, name: p.patch } }; // (what a missing patch plays)
+  const own = kept && !sameSource(kept.source, source) && !sameSource(kept.source, stand); // (changed or edited here: kept)
+  const settings = { ...off, ...kept, name: kept?.name ?? p.part, block: null, source: own ? kept.source : source };
+  return { settings, missing: missing && !own };
+}
+/** The channels made afresh: a tune's parts, or the loose channels. */
+async function buildChannels(): Promise<void> {
+  const s = seq!;
+  s.stop(); closeEditor();
+  for (const c of [...s.channels]) s.removeChannel(c);
+  const t = playingTune(), missing: string[] = [];
+  if (t) {
+    for (const [i, p] of t.parts.entries()) {
+      const made = partSettings(t.tune.folder, p);
+      if (made.missing) missing.push(`Tunes: ${p.file}: no synth patch called "${p.patch}" in the synth lab or the presets: playing the Init patch. Save one with that name in the synth lab, then reload.`);
+      const ch = await s.addChannel(made.settings); ch.part = i;
+    }
+    s.setTune(t.parts.map((p, i) => ({ barsPer: p.play.barsPer, variations: p.play.variations, pitched: s.channels[i].settings.source.kind === "synth" })), t.parts[0]?.play.barBeats ?? 4);
+    s.plan!.intensity = saved.tune!.intensity;
+    s.plan!.wantShift = saved.tune!.root === null ? 0 : keyShift(t.tune.key.root, saved.tune!.root);
+  } else {
+    s.setTune(null);
+    for (const c of saved.channels) await s.addChannel(c);
+  }
+  $("#problems").textContent = [...loadProblems, ...missing].join("\n");
+  tuneBar(); render(); playButton();
+}
+function tuneBar(): void {
+  const bar = $("#tuneBar"), c = saved.tune, t = playingTune();
+  bar.hidden = !tunes.length;
+  const pick = el("select", { "aria-label": "Tune" });
+  pick.append(el("option", { value: "" }, "No tune: loose blocks"));
+  for (const tune of tunes) pick.append(el("option", { value: tune.folder }, tune.folder));
+  pick.value = t ? t.tune.folder : "";
+  pick.addEventListener("change", () => {
+    const tune = tunes.find(x => x.folder === pick.value);
+    saved.tune = tune ? { folder: tune.folder, section: [...tune.sections.keys()].sort()[0], intensity: c?.intensity ?? 0.5, root: null } : null;
+    save(); void buildChannels();
+  });
+  const tuneLabel = el("label", {}, "Tune "); tuneLabel.append(pick);
+  const parts: HTMLElement[] = [tuneLabel];
+  if (t && c) {
+    const section = el("select", { "aria-label": "Section" });
+    for (const k of [...t.tune.sections.keys()].sort()) section.append(el("option", { value: k }, `Section ${k}`));
+    section.value = c.section;
+    section.addEventListener("change", () => { c.section = section.value; save(); void buildChannels(); });
+    const inten = fader("Intensity", c.intensity * 100, 0, 100, 1, v => `${Math.round(v)}%`, 50, v => { c.intensity = v / 100; if (seq?.plan) seq.plan.intensity = c.intensity; save(); });
+    inten.classList.add("inline");
+    const key = el("select", { "aria-label": "Key" }), mode = t.tune.key.mode === "minor" ? "m" : t.tune.key.mode === "chromatic" ? " chromatic" : "";
+    for (let r = 0; r < 12; r++) key.append(el("option", { value: String(r) }, `${NOTE_NAMES[r]}${mode}${r === t.tune.key.root ? " (as written)" : ""}`));
+    key.value = String(c.root ?? t.tune.key.root);
+    key.addEventListener("change", () => {
+      c.root = Number(key.value); save();
+      if (seq?.plan) seq.plan.wantShift = keyShift(t.tune.key.root, c.root);
+    });
+    const keyLabel = el("label", { title: "Pitched parts move to the new key at the next 8-bar line (drums don't move)" }, "Key "); keyLabel.append(key);
+    parts.push(section, inten, keyLabel);
+  }
+  bar.replaceChildren(...parts);
+}
+/** Per tune channel, what it's playing now ("variation 2 of 5"), shown under its name. */
+const nowEls = new Map<Channel, HTMLElement>();
 
 // ---- the strips ----
 const sourceValue = (s: Source) => (s.kind === "drums" ? `kit:${s.kit}` : `patch:${s.patch.name}`);
@@ -81,8 +189,11 @@ function sourceSelect(ch: Channel): HTMLSelectElement {
   og("Synth presets", PRESETS.map(p => [`preset:${p.name}`, p.name]));
   og("Saved in the synth lab", mine.map(p => [`mine:${p.name}`, p.name]));
   const cur = ch.settings.source;
-  if (cur.kind === "synth" && !names.has(cur.patch.name)) og("This channel's", [[`patch:${cur.patch.name}`, cur.patch.name]]);
-  sel.value = cur.kind === "drums" ? sourceValue(cur) : (mine.some(p => p.name === cur.patch.name) ? `mine:${cur.patch.name}` : PRESETS.some(p => p.name === cur.patch.name) ? `preset:${cur.patch.name}` : sourceValue(cur));
+  // (a patch edited here no longer matches its preset: shown as the channel's own, "(edited)")
+  const isMine = cur.kind === "synth" && mine.some(p => p.name === cur.patch.name && samePatch(p, cur.patch));
+  const isPreset = cur.kind === "synth" && !isMine && PRESETS.some(p => p.name === cur.patch.name && samePatch(p, cur.patch));
+  if (cur.kind === "synth" && !isMine && !isPreset) og("This channel's", [[`patch:${cur.patch.name}`, names.has(cur.patch.name) ? `${cur.patch.name} (edited)` : cur.patch.name]]);
+  sel.value = cur.kind === "drums" ? sourceValue(cur) : isMine ? `mine:${cur.patch.name}` : isPreset ? `preset:${cur.patch.name}` : sourceValue(cur);
   sel.addEventListener("change", () => {
     const [kind, rest] = [sel.value.slice(0, sel.value.indexOf(":")), sel.value.slice(sel.value.indexOf(":") + 1)];
     const patch = kind === "preset" ? PRESETS.find(p => p.name === rest) : kind === "mine" ? mine.find(p => p.name === rest) : null;
@@ -106,27 +217,75 @@ const meterEls = new Map<Channel | "master" | "reverb", HTMLElement>();
 async function edit(ch: Channel, change: Partial<ChannelSettings>): Promise<void> {
   await seq!.change(ch, { ...ch.settings, ...change }); save();
   if ("solo" in change || "mute" in change) render();
+  if ("source" in change) {
+    soon();
+    if (editing === ch) { if (ch.settings.source.kind === "synth") refreshEditor(); else closeEditor(); }
+    if (ch.part !== null && seq!.plan) seq!.plan.parts[ch.part].pitched = ch.settings.source.kind === "synth"; // (drums don't change key)
+  }
 }
+let later: ReturnType<typeof setTimeout> | undefined;
+/** The strips redrawn shortly (a patch's knob dragged: its label "(edited)", once, not every step). */
+const soon = () => { clearTimeout(later); later = setTimeout(render, 200); };
+
+// ---- the patch editor (the composer, 2026-12-04: "a button next to the patch to 'edit patch' so we can do as much of the
+// balancing by editing synth patches instead of in the mixer"): the synth lab's knobs, on the channel's own patch, live ----
+let editing: Channel | null = null, refreshEditor = () => {};
+const patchOf = (ch: Channel): SynthPatch => (ch.settings.source.kind === "synth" ? ch.settings.source.patch : INIT_PATCH);
+function openEditor(ch: Channel): void {
+  editing = ch;
+  const panels = $("#editorPanels"); panels.replaceChildren();
+  refreshEditor = patchEditor(panels, () => patchOf(ch), p => void edit(ch, { source: { kind: "synth", patch: p } }));
+  $("#editorTitle").textContent = `${ch.settings.name}: ${patchOf(ch).name}`;
+  $("#editor").hidden = false; document.body.classList.add("editing");
+}
+function closeEditor(): void { editing = null; $("#editor").hidden = true; document.body.classList.remove("editing"); }
+$("#editorClose").addEventListener("click", closeEditor);
+$("#editorSave").addEventListener("click", () => {
+  const ch = editing;
+  if (!ch) return;
+  const name = prompt("Save this patch to the synth lab as:", patchOf(ch).name)?.trim();
+  if (!name) return;
+  const p = { ...patchOf(ch), name };
+  keepInLab(p);
+  void edit(ch, { source: { kind: "synth", patch: p } }).then(() => { $("#editorTitle").textContent = `${ch.settings.name}: ${name}`; render(); });
+});
 function strip(ch: Channel): HTMLElement {
   const s = ch.settings, box = el("section", { class: "strip" });
   const name = el("input", { type: "text", value: s.name, "aria-label": "Channel name" });
   name.addEventListener("change", () => void edit(ch, { name: name.value.trim() || s.name }));
-  const block = el("select", { "aria-label": "MIDI block" });
-  block.append(el("option", { value: "" }, "— no block —"));
-  for (const n of [...seq!.blocks.keys()].sort()) { const b = seq!.blocks.get(n)!; block.append(el("option", { value: n }, `${n} (${b.bars} bar${b.bars === 1 ? "" : "s"})`)); }
-  block.value = s.block && seq!.blocks.has(s.block) ? s.block : "";
-  block.addEventListener("change", () => void edit(ch, { block: block.value || null }));
+  const t = playingTune(), part = t && ch.part !== null ? t.parts[ch.part] : null;
+  let block: HTMLElement;
+  if (part) { // (a tune's part: its file, and what it's playing now)
+    const n = part.play.variations.length, now = el("span", { class: "now" }, "");
+    block = el("div", { class: "part", title: part.file }, `${n} variation${n === 1 ? "" : "s"} of ${part.play.barsPer} bars`);
+    block.append(now); nowEls.set(ch, now);
+  } else {
+    const sel = el("select", { "aria-label": "MIDI block" });
+    sel.append(el("option", { value: "" }, "— no block —"));
+    for (const n of [...seq!.blocks.keys()].sort()) { const b = seq!.blocks.get(n)!; sel.append(el("option", { value: n }, `${n} (${b.bars} bar${b.bars === 1 ? "" : "s"})`)); }
+    sel.value = s.block && seq!.blocks.has(s.block) ? s.block : "";
+    sel.addEventListener("change", () => void edit(ch, { block: sel.value || null }));
+    block = sel;
+  }
   const mute = el("button", { type: "button", class: `m${s.mute ? " on" : ""}` }, "M"), solo = el("button", { type: "button", class: `s${s.solo ? " on" : ""}` }, "S");
   mute.addEventListener("click", () => void edit(ch, { mute: !ch.settings.mute }));
   solo.addEventListener("click", () => void edit(ch, { solo: !ch.settings.solo }));
   const meter = el("div", { class: "meter" }); meter.append(el("i")); meterEls.set(ch, meter);
   const remove = el("button", { type: "button", class: "remove" }, "Remove channel");
-  remove.addEventListener("click", () => { seq!.removeChannel(ch); save(); render(); });
+  remove.addEventListener("click", () => { if (editing === ch) closeEditor(); seq!.removeChannel(ch); save(); render(); });
+  const source = el("div", { class: "source" }), sel = sourceSelect(ch);
+  source.append(sel);
+  if (s.source.kind === "synth") {
+    const ed = el("button", { type: "button", class: `ed${editing === ch ? " on" : ""}`, title: "Edit this channel's patch: the synth lab's knobs, live" }, "Edit patch");
+    ed.addEventListener("click", () => { if (editing === ch) closeEditor(); else openEditor(ch); render(); });
+    source.append(ed);
+  }
   const row = el("div", { class: "row" }); row.append(mute, solo);
-  box.append(name, sourceSelect(ch), block,
+  box.append(name, source, block,
     fader("Volume", s.volume, FADER_MIN, FADER_MAX, 0.5, dbText, 0, v => void edit(ch, { volume: v })),
     fader("Pan", s.pan, -1, 1, 0.01, panText, 0, v => void edit(ch, { pan: v })),
-    fader("Reverb send", s.send, FADER_MIN, FADER_MAX, 0.5, dbText, 0, v => void edit(ch, { send: v })), row, meter, remove);
+    fader("Reverb send", s.send, FADER_MIN, FADER_MAX, 0.5, dbText, 0, v => void edit(ch, { send: v })), row, meter);
+  if (!part) box.append(remove); // (a tune's channels come from its files)
   return box;
 }
 const toggle = (cls: string, text: string, on: boolean, flip: () => void, title = "") => {
@@ -168,7 +327,9 @@ function masterStrip(): HTMLElement {
 }
 function render(): void {
   if (!seq) return;
-  meterEls.clear();
+  meterEls.clear(); nowEls.clear();
+  const tune = playingTune() !== null;
+  $("#addDrums").hidden = tune; $("#addSynth").hidden = tune; // (a tune's channels are its parts)
   $("#strips").replaceChildren(...seq.channels.map(strip), reverbStrip(), sidechainStrip(), masterStrip());
 }
 
@@ -185,8 +346,14 @@ function meters(): void {
   const gr = seq.sidechain.reduction, grEl = document.querySelector<HTMLElement>(".gr i"), grText = document.querySelector("#grText");
   if (grEl) grEl.style.width = `${Math.min(100, (gr / 30) * 100)}%`;
   if (grText) grText.textContent = `${gr > 0.05 ? "−" : ""}${gr.toFixed(1)} dB`;
-  const at = barAndBeat(seq.playing ? seq.beatAt() : 0);
+  const beat = seq.playing ? Math.max(0, seq.beatAt()) : 0, plan = seq.plan;
+  const at = barAndBeat(beat, plan?.barBeats ?? 4);
   $("#pos").textContent = `Bar ${at.bar} · ${at.beat}`;
+  for (const [ch, e] of nowEls) {
+    if (ch.part === null || !plan) continue;
+    const n = plan.parts[ch.part].variations.length, text = seq.playing ? `playing ${plan.variationAt(ch.part, at.bar - 1) + 1} of ${n}` : "";
+    if (e.textContent !== text) { e.textContent = text; e.classList.remove("flash"); void e.offsetWidth; e.classList.add("flash"); }
+  }
   requestAnimationFrame(meters);
 }
 
@@ -194,8 +361,9 @@ function meters(): void {
 async function playStop(): Promise<void> {
   const s = await start();
   if (s.playing) s.stop(); else { if (s.ctx instanceof AudioContext) await s.ctx.resume(); s.play(); }
-  $("#play").classList.toggle("on", s.playing); $("#play").textContent = s.playing ? "■ Stop" : "▶ Play";
+  playButton();
 }
+function playButton(): void { const on = !!seq?.playing; $("#play").classList.toggle("on", on); $("#play").textContent = on ? "■ Stop" : "▶ Play"; }
 const tempo = $<HTMLInputElement>("#tempo");
 tempo.value = String(saved.tempo);
 tempo.addEventListener("change", () => { const v = Math.min(300, Math.max(20, Number(tempo.value) || 124)); tempo.value = String(v); saved.tempo = v; seq?.setTempo(v); save(); });

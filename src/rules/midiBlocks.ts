@@ -23,8 +23,11 @@ export interface MidiBlock {
   problems: string[];
 }
 
-interface RawNote { note: number; velocity: number; channel: number; tick: number; end: number }
-interface Smf { ppq: number; notes: RawNote[]; signatures: { tick: number; num: number; den: number }[] }
+export interface RawNote { note: number; velocity: number; channel: number; tick: number; end: number }
+/** A read file: its notes and time signatures; `firstTick`, its first event of any kind (Logic puts a region's name and time
+ *  signature where the region starts, so this is the region's start even when it opens with rests), and `endTick`, its tracks'
+ *  last end (Logic ends the track where the region ends). */
+export interface Smf { ppq: number; notes: RawNote[]; signatures: { tick: number; num: number; den: number }[]; firstTick: number; endTick: number }
 
 /** A length stated in a file name: a number then "bar" or "bars" ("perc 4 bars.mid", "fill 1bar.mid"), or null. */
 export function statedBars(name: string): number | null {
@@ -39,23 +42,26 @@ export function readSmf(bytes: Uint8Array): Smf | { error: string } {
   const division = view.getUint16(12);
   if (division & 0x8000) return { error: "its timing is in SMPTE frames, not beats (export with musical timing)" };
   const ppq = division, notes: RawNote[] = [], signatures: Smf["signatures"] = [];
+  let firstTick = Infinity, endTick = 0;
   for (let p = 8 + view.getUint32(4); p + 8 <= bytes.length;) {
     const size = view.getUint32(p + 4), body = p + 8, end = Math.min(bytes.length, body + size);
-    if (tag(p) === "MTrk") readTrack(bytes, body, end, notes, signatures);
+    if (tag(p) === "MTrk") { const t = readTrack(bytes, body, end, notes, signatures); firstTick = Math.min(firstTick, t.first); endTick = Math.max(endTick, t.end); }
     p = body + size;
   }
   notes.sort((a, b) => a.tick - b.tick || a.note - b.note);
   signatures.sort((a, b) => a.tick - b.tick);
-  return { ppq, notes, signatures };
+  return { ppq, notes, signatures, firstTick: Number.isFinite(firstTick) ? firstTick : 0, endTick };
 }
 
-function readTrack(b: Uint8Array, p: number, end: number, notes: RawNote[], sigs: Smf["signatures"]): void {
+/** A track's notes and signatures added to the lists; its first event's tick and its end's. */
+function readTrack(b: Uint8Array, p: number, end: number, notes: RawNote[], sigs: Smf["signatures"]): { first: number; end: number } {
   const open = new Map<number, RawNote[]>(); // (notes sounding, by channel and note: first on, first off)
-  let tick = 0, status = 0;
+  let tick = 0, status = 0, first = Infinity;
   const vlq = () => { let v = 0, c; do { c = b[p++]; v = v * 128 + (c & 0x7f); } while (c & 0x80 && p < end); return v; };
   const off = (ch: number, note: number) => { const q = open.get(ch * 128 + note); const n = q?.shift(); if (n) n.end = tick; };
   while (p < end) {
     tick += vlq();
+    first = Math.min(first, tick);
     let s = b[p];
     if (s & 0x80) p++; else s = status; // (running status)
     if (s === 0xff) { const type = b[p++], len = vlq(); if (type === 0x58 && len >= 2) sigs.push({ tick, num: b[p], den: 2 ** b[p + 1] }); p += len; if (type === 0x2f) break; continue; }
@@ -68,6 +74,7 @@ function readTrack(b: Uint8Array, p: number, end: number, notes: RawNote[], sigs
     else if (kind === 0x80 || kind === 0x90) off(ch, d1);
   }
   for (const q of open.values()) for (const n of q) n.end = tick; // (never let go: to the track's end)
+  return { first, end: tick };
 }
 
 /** A read file as a block (`stated`: the length its name gives, in bars, or null). */

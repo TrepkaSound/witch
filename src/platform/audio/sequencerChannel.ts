@@ -21,6 +21,8 @@ export const dbGain = (db: number) => (db <= FADER_MIN ? 0 : Math.pow(10, db / 2
 export class Channel {
   settings: ChannelSettings;
   block: MidiBlock | null = null;
+  /** in a tune, which of its parts this channel plays (the sequencer's plan: rules/tunePlayer.ts); null: its block instead */
+  part: number | null = null;
   /** the strip: in (the source's output) to the fader, the mute (and solo), the pan, a meter tap, out; after the fader, the send */
   readonly input: GainNode; private fader: GainNode; private muter: GainNode; private panner: StereoPannerNode; private sender: GainNode;
   readonly meter: AnalyserNode;

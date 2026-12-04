@@ -7,6 +7,7 @@
 import type { MidiBlock } from "../../rules/midiBlocks";
 import { audible } from "../../rules/mixer";
 import { beatsToSeconds, loopEvents } from "../../rules/sequencer";
+import { TunePlan, type PlayPart } from "../../rules/tunePlayer";
 import type { DrumKitSamples } from "./drumKits";
 import { Channel, dbGain, type ChannelSettings } from "./sequencerChannel";
 import { REVERB_DEFAULTS, ReverbBus, SIDECHAIN_DEFAULTS, SidechainBus, type ReverbSettings, type SidechainSettings } from "./sequencerBuses";
@@ -24,6 +25,9 @@ export class Sequencer {
   reverbSettings: ReverbSettings = { ...REVERB_DEFAULTS };
   /** beats a minute */
   tempo = 124;
+  /** a tune's section playing (its channels' `part`s index its parts), made afresh at each play; null: channels loop blocks */
+  plan: TunePlan | null = null;
+  private tune: { parts: PlayPart[]; barBeats: number } | null = null;
   private timer: ReturnType<typeof setInterval> | null = null;
   /** the clock's time and the song's beat at one moment, the tempo running on from there; and the beat scheduled up to */
   private anchorTime = 0; private anchorBeat = 0; private scheduledTo = 0;
@@ -106,9 +110,18 @@ export class Sequencer {
     this.tempo = b;
   }
 
+  /** A tune's section to play (or null: blocks again): its parts, in the order the channels' `part`s count. */
+  setTune(parts: PlayPart[] | null, barBeats = 4): void {
+    const keep = this.plan;
+    this.tune = parts && { parts, barBeats };
+    this.plan = parts && new TunePlan(parts, barBeats);
+    if (this.plan && keep) { this.plan.intensity = keep.intensity; this.plan.wantShift = keep.wantShift; }
+  }
+
   /** Play from beat 0 (bar 1), a moment from now. */
   play(): void {
     this.stop();
+    this.setTune(this.tune?.parts ?? null, this.tune?.barBeats); // (fresh choices from the start)
     this.anchorTime = this.ctx.currentTime + 0.05; this.anchorBeat = 0; this.scheduledTo = 0;
     this.timer = setInterval(() => this.schedule(), EVERY);
     this.schedule();
@@ -126,7 +139,8 @@ export class Sequencer {
     if (until <= from) return;
     for (const ch of this.channels) {
       const events: { beat: number; on: boolean; note: number; velocity: number; length: number }[] = [];
-      if (ch.block) for (const e of loopEvents(ch.block, from, until)) events.push({ ...e, on: true });
+      const ons = ch.part !== null && this.plan ? this.plan.events(ch.part, from, until) : ch.block ? loopEvents(ch.block, from, until) : [];
+      for (const e of ons) events.push({ ...e, on: true });
       const due = ch.pendingOffs.filter(o => o.beat < until);
       ch.pendingOffs = ch.pendingOffs.filter(o => o.beat >= until);
       for (const o of due) events.push({ beat: o.beat, on: false, note: o.note, velocity: 0, length: 0 });

@@ -2,7 +2,7 @@
 // with a knob for every setting, played from the on-screen keys, the computer's keyboard or a MIDI keyboard (Web MIDI: Chrome,
 // Edge, Firefox; not Safari). Patches start from the presets, are remembered on this browser, and copy out as JSON.
 import { INIT_PATCH, Monosynth, type SynthPatch } from "../platform/audio/monosynth";
-import { GROUPS, toPos, toValue, type Control } from "./controls";
+import { patchEditor } from "./editor";
 import { PRESETS } from "./presets";
 
 const STORE = "witch.synthLab";
@@ -40,49 +40,15 @@ function sound(): Promise<Monosynth> {
 const play = (note: number, vel = 0.8) => { void sound().then(s => { s.noteOn(note, vel); keyLit(note, true); }); };
 const stop = (note: number) => { synth?.noteOff(note); keyLit(note, false); };
 
-// ---- the knobs ----
-const inputs = new Map<string, () => void>();
+// ---- the knobs (editor.ts) ----
+let refresh = () => {};
 function setPatch(p: SynthPatch): void {
   saved.patch = { ...p }; save();
   synth?.setPatch(saved.patch);
-  for (const refresh of inputs.values()) refresh();
-}
-function change(key: Control["key"], value: unknown): void {
-  saved.patch = { ...saved.patch, [key]: value }; save();
-  synth?.setPatch(saved.patch);
-  for (const refresh of inputs.values()) refresh(); // (all: a switch greys out the knobs it governs)
-}
-function control(c: Control): HTMLElement {
-  const row = el("label", { class: "row" }), name = el("span", { class: "name" }, c.label), val = el("span", { class: "val" });
-  row.append(name);
-  const get = () => saved.patch[c.key];
-  if (c.kind === "range") {
-    const r = el("input", { type: "range", min: "0", max: "1000" });
-    const show = () => {
-      const v = get() as number; r.value = String(toPos(c, v)); val.textContent = `${v.toFixed(c.digits ?? 2)}${c.unit ? " " + c.unit : ""}`;
-      const off = c.enabledBy !== undefined && !saved.patch[c.enabledBy]; r.disabled = off; row.classList.toggle("off", off);
-    };
-    r.addEventListener("input", () => change(c.key, toValue(c, Number(r.value))));
-    // back to the default (the init patch's): option- or shift-click (the composer, 2026-12-03), or a double-click
-    r.addEventListener("mousedown", e => { if (e.altKey || e.shiftKey) { e.preventDefault(); change(c.key, INIT_PATCH[c.key]); } });
-    r.addEventListener("dblclick", () => change(c.key, INIT_PATCH[c.key]));
-    row.append(r, val); inputs.set(c.key, show); show();
-  } else if (c.kind === "choice") {
-    const box = el("span", { class: "choice" });
-    const buttons = c.options.map(o => { const b = el("button", { type: "button" }, String(o)); b.addEventListener("click", e => { e.preventDefault(); change(c.key, o); }); box.append(b); return b; });
-    row.append(box);
-    inputs.set(c.key, () => buttons.forEach((b, i) => b.classList.toggle("on", c.options[i] === get())));
-    inputs.get(c.key)!();
-  } else {
-    const t = el("input", { type: "checkbox" });
-    t.addEventListener("change", () => change(c.key, t.checked));
-    row.append(t); inputs.set(c.key, () => { t.checked = !!get(); }); inputs.get(c.key)!();
-  }
-  return row;
+  refresh();
 }
 function buildPanels(): void {
-  const host = $("#panels");
-  for (const g of GROUPS) { const box = el("section", { class: "panel" }); box.append(el("h2", {}, g.title), ...g.controls.map(control)); host.append(box); }
+  refresh = patchEditor($("#panels"), () => saved.patch, p => { saved.patch = p; save(); synth?.setPatch(p); });
 }
 
 // ---- patches ----
