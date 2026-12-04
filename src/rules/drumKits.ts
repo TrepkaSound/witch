@@ -16,6 +16,13 @@ export const SLOT_NAMES = [
   "pedal hi-hat", "low tom", "open hi-hat", "low-mid tom", "hi-mid tom", "crash", "high tom", "ride",
 ] as const;
 
+/** Slots that cut others off when they play, as a real kit's hi-hat does: the closed (G) and pedal (I) hats stop the open hat
+ *  (K), and a new open hat stops the last. */
+export const CHOKES: Readonly<Record<number, readonly number[]>> = { 6: [10], 8: [10], 10: [10] };
+
+/** How loud a hit of MIDI velocity 1-127 plays (a gain, 0-1): (v/127)^1.5, so 100 is about 0.7 and 64 about 0.36. */
+export const velocityGain = (v: number) => Math.pow(Math.min(127, Math.max(0, v)) / 127, 1.5);
+
 /** The audio files the folder takes (by extension, any case). */
 export const AUDIO_EXTENSIONS = ["wav", "aif", "aiff", "flac", "ogg", "mp3", "m4a"] as const;
 

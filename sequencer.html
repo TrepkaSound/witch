@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sequencer</title>
+  <!-- The sequencer dashboard (the composer, 2026-12-03; docs/notes/sequencer.md): MIDI blocks from music/midi/ looped on channels
+       (drum kits, the synth) through a simple mixer. The sequencer: src/platform/audio/sequencer.ts; the page: src/sequencerLab/page.ts. -->
+  <style>
+    :root { color-scheme: dark; --bg: #0d0b14; --panel: #17131f; --line: #2c2538; --ink: #e9e3f5; --dim: #9c92b0; --accent: #c9a6ff; --hot: #ff5d6c; --ok: #7fe0a6; }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--bg); color: var(--ink); font: 14px/1.35 system-ui, -apple-system, sans-serif; }
+    header { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; padding: 14px 18px; border-bottom: 1px solid var(--line); }
+    h1 { font-size: 18px; margin: 0 10px 0 0; }
+    button, select, input[type=number], input[type=text] { background: var(--panel); color: var(--ink); border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; font: inherit; }
+    button { cursor: pointer; }
+    button:hover, select:hover { border-color: var(--accent); }
+    #play { min-width: 84px; font-weight: 600; }
+    #play.on { background: var(--accent); color: var(--bg); border-color: var(--accent); }
+    #tempo { width: 72px; }
+    #pos { font-variant-numeric: tabular-nums; font-size: 18px; min-width: 120px; color: var(--accent); }
+    .grow { flex: 1; }
+    main { padding: 16px 18px 24px; }
+    #strips { display: flex; flex-wrap: wrap; gap: 12px; align-items: stretch; }
+    .strip { width: 190px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px; display: flex; flex-direction: column; gap: 8px; }
+    .strip.master { border-color: var(--accent); }
+    .strip input[type=text] { width: 100%; font-weight: 600; }
+    .strip select { width: 100%; }
+    .strip label { font-size: 12px; color: var(--dim); display: flex; flex-direction: column; gap: 3px; }
+    .row { display: flex; gap: 6px; align-items: center; }
+    .row button { flex: 1; padding: 4px 0; }
+    button.m.on { background: #f2b35b; color: var(--bg); border-color: #f2b35b; }
+    button.s.on { background: var(--ok); color: var(--bg); border-color: var(--ok); }
+    input[type=range] { width: 100%; accent-color: var(--accent); }
+    .val { font-size: 12px; color: var(--dim); font-variant-numeric: tabular-nums; text-align: right; }
+    .meter { height: 10px; background: #0a0810; border-radius: 3px; overflow: hidden; position: relative; }
+    .meter i { position: absolute; left: 0; top: 0; bottom: 0; width: 0; background: linear-gradient(90deg, var(--ok) 0 70%, #f2d65b 70% 88%, var(--hot) 88%); }
+    .clip { font-size: 11px; padding: 2px 6px; border-radius: 4px; background: #241d2e; color: var(--dim); cursor: pointer; text-align: center; }
+    .clip.on { background: var(--hot); color: #fff; }
+    .remove { background: none; border: none; color: var(--dim); padding: 0; font-size: 12px; text-align: left; }
+    .remove:hover { color: var(--hot); }
+    .help { color: var(--dim); font-size: 12px; margin-top: 14px; }
+    #problems { color: #f2b35b; font-size: 12px; margin-top: 8px; white-space: pre-line; }
+    #start { position: fixed; inset: 0; background: rgba(13, 11, 20, .82); display: grid; place-items: center; font-size: 18px; cursor: pointer; z-index: 5; }
+    #start[hidden] { display: none; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>🎛️ Sequencer</h1>
+    <button id="play" type="button">▶ Play</button>
+    <label>Tempo <input id="tempo" type="number" min="20" max="300" step="0.5"> BPM</label>
+    <span id="pos">Bar 1 · 1</span>
+    <span class="grow"></span>
+    <button id="addDrums" type="button">+ Drum channel</button>
+    <button id="addSynth" type="button">+ Synth channel</button>
+  </header>
+  <main>
+    <div id="strips"></div>
+    <div id="problems"></div>
+    <p class="help">Space plays and stops. Each channel loops its block from bar 1, lined up with the others, whatever their lengths. Blocks are the MIDI files in music/midi/; drum kits the samples in music/drumkits/; synth patches the synth lab's presets and the ones you saved there. Option- or shift-click a fader to reset it. No limiting anywhere: the red light shows when the master goes over full scale (click it to clear).</p>
+  </main>
+  <div id="start">Click anywhere to start the sound</div>
+  <script type="module" src="/src/sequencerLab/page.ts"></script>
+</body>
+</html>
