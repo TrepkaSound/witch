@@ -1,12 +1,15 @@
 // The sequencer (docs/notes/sequencer.md; the composer, 2026-12-03: "a dashboard for the sequencer - very simple to start with,
 // but enough to test playing midi blocks for drums, bass, melodies etc alongside each other, and a basic mixer for these
 // channels"): channels (platform/audio/sequencerChannel.ts) each looping a MIDI block from beat 0 (rules/sequencer.ts), mixed to
-// a master fader. Notes are scheduled a little ahead on the audio clock (a timer every 25 ms schedules the next 120 ms), so the
+// a master fader; drum channels straight there, the others through the sidechain bus, and every channel's send to the hall reverb
+// (platform/audio/sequencerBuses.ts). Notes are scheduled a little ahead on the audio clock (a timer every 25 ms schedules the next 120 ms), so the
 // timing holds whatever the page's main thread is doing; a tempo change takes effect from the end of what's already scheduled.
 import type { MidiBlock } from "../../rules/midiBlocks";
+import { audible } from "../../rules/mixer";
 import { beatsToSeconds, loopEvents } from "../../rules/sequencer";
 import type { DrumKitSamples } from "./drumKits";
 import { Channel, dbGain, type ChannelSettings } from "./sequencerChannel";
+import { REVERB_DEFAULTS, ReverbBus, SIDECHAIN_DEFAULTS, SidechainBus, type ReverbSettings, type SidechainSettings } from "./sequencerBuses";
 
 /** How far ahead notes are scheduled (seconds), and how often (ms). */
 const AHEAD = 0.12, EVERY = 25;
@@ -15,6 +18,10 @@ export class Sequencer {
   readonly channels: Channel[] = [];
   readonly master: GainNode;
   readonly masterMeter: AnalyserNode;
+  readonly sidechain: SidechainBus;
+  readonly reverb: ReverbBus;
+  sidechainSettings: SidechainSettings = { ...SIDECHAIN_DEFAULTS };
+  reverbSettings: ReverbSettings = { ...REVERB_DEFAULTS };
   /** beats a minute */
   tempo = 124;
   private timer: ReturnType<typeof setInterval> | null = null;
@@ -24,7 +31,26 @@ export class Sequencer {
   constructor(readonly ctx: BaseAudioContext, private kits: DrumKitSamples, public blocks: Map<string, MidiBlock>, destination: AudioNode = ctx.destination) {
     this.master = ctx.createGain(); this.masterMeter = ctx.createAnalyser(); this.masterMeter.fftSize = 1024;
     this.master.connect(this.masterMeter); this.masterMeter.connect(destination);
+    this.sidechain = new SidechainBus(ctx, this.master);
+    this.reverb = new ReverbBus(ctx, this.sidechain.input);
   }
+
+  /** The buses made ready (the compressor's code loaded) and set. */
+  async start(): Promise<void> {
+    await this.sidechain.start();
+    this.setSidechain(this.sidechainSettings); this.setReverb(this.reverbSettings);
+  }
+
+  setSidechain(s: SidechainSettings): void { this.sidechainSettings = s; this.sidechain.set(s); }
+
+  setReverb(s: ReverbSettings): void {
+    if (s.pump !== this.reverbSettings.pump) this.reverb.route(s.pump ? this.sidechain.input : this.master);
+    this.reverbSettings = s;
+    this.levels();
+  }
+
+  /** A channel's strip to the master if it's drums, else through the sidechain bus. */
+  private route(ch: Channel): void { ch.route(ch.settings.source.kind === "drums" ? this.master : this.sidechain.input); }
 
   get playing(): boolean { return this.timer !== null; }
 
@@ -33,8 +59,9 @@ export class Sequencer {
   private timeOf(beat: number): number { return this.anchorTime + beatsToSeconds(beat - this.anchorBeat, this.tempo); }
 
   async addChannel(settings: ChannelSettings): Promise<Channel> {
-    const ch = new Channel(this.ctx, this.kits, this.master, settings);
+    const ch = new Channel(this.ctx, this.kits, this.master, this.sidechain.key, this.reverb.input, settings);
     await ch.makeSource();
+    this.route(ch);
     this.channels.push(ch);
     this.update(ch);
     return ch;
@@ -53,6 +80,7 @@ export class Sequencer {
     if (kindChanged) ch.silence();
     ch.settings = next;
     if (sourceChanged) await ch.makeSource(); // (a fader moving leaves the source be)
+    if (kindChanged) this.route(ch);
     this.update(ch);
   }
 
@@ -62,8 +90,12 @@ export class Sequencer {
     this.levels();
   }
 
-  /** Every strip's levels (a solo changes the others). */
-  levels(): void { const soloed = this.channels.some(c => c.settings.solo); for (const c of this.channels) c.setLevels(soloed); }
+  /** Every strip's levels, the reverb's too (a solo changes the others: rules/mixer.ts `audible`). */
+  levels(): void {
+    const anySolo = this.channels.some(c => c.settings.solo), r = this.reverbSettings;
+    for (const c of this.channels) c.setLevels(audible(c.settings, anySolo, r.solo));
+    this.reverb.set(r, !r.mute);
+  }
 
   setMaster(db: number): void { this.master.gain.setTargetAtTime(dbGain(db), this.ctx.currentTime, 0.01); }
 

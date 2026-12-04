@@ -6,6 +6,7 @@
 // compressor: the volume's top is a gain of 0.3, for headroom (the composer, 2026-12-03: "I want headroom without using limiting
 // or compression").
 import { SYNTH_OSC_WORKLET } from "./monosynthWorklet";
+import { loadWorklet } from "./worklets";
 import { INIT_PATCH, type SynthPatch } from "./monosynthPatch";
 import { clamp, Lfo } from "./monosynthParts";
 import { Voice } from "./monosynthVoice";
@@ -17,18 +18,6 @@ export { INIT_PATCH, WAVES, type LfoShape, type SynthPatch, type Wave } from "./
 export const VOLUME_TOP = 0.3;
 /** Voices when poly. */
 export const POLY_VOICES = 5;
-
-/** The oscillators' code on a context's audio thread, loaded once however many synths it plays (a sequencer has several). */
-const loaded = new WeakMap<BaseAudioContext, Promise<void>>();
-function loadWorklet(ctx: BaseAudioContext): Promise<void> {
-  let p = loaded.get(ctx);
-  if (!p) {
-    const url = URL.createObjectURL(new Blob([SYNTH_OSC_WORKLET], { type: "application/javascript" }));
-    p = ctx.audioWorklet.addModule(url).finally(() => URL.revokeObjectURL(url));
-    loaded.set(ctx, p);
-  }
-  return p;
-}
 
 export class Monosynth {
   patch: SynthPatch = { ...INIT_PATCH };
@@ -57,7 +46,7 @@ export class Monosynth {
   /** The oscillators' code loaded on the audio thread; call (and await) once before playing. */
   async start(): Promise<void> {
     if (this.ready) return;
-    await loadWorklet(this.ctx);
+    await loadWorklet(this.ctx, SYNTH_OSC_WORKLET); // (once a context, however many synths)
     this.ready = true;
     this.setPatch(this.patch);
   }

@@ -24,6 +24,11 @@
     #strips { display: flex; flex-wrap: wrap; gap: 12px; align-items: stretch; }
     .strip { width: 190px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px; display: flex; flex-direction: column; gap: 8px; }
     .strip.master { border-color: var(--accent); }
+    .strip.bus { border-color: #4a3d60; }
+    .note { font-size: 11px; color: var(--dim); }
+    button.p { font-size: 12px; padding: 4px 6px; }
+    button.p.on { background: #f2d65b; color: var(--bg); border-color: #f2d65b; }
+    .meter.gr i { background: #f2b35b; }
     .strip input[type=text] { width: 100%; font-weight: 600; }
     .strip select { width: 100%; }
     .strip label { font-size: 12px; color: var(--dim); display: flex; flex-direction: column; gap: 3px; }
@@ -58,7 +63,7 @@
   <main>
     <div id="strips"></div>
     <div id="problems"></div>
-    <p class="help">Space plays and stops. Each channel loops its block from bar 1, lined up with the others, whatever their lengths. Blocks are the MIDI files in music/midi/; drum kits the samples in music/drumkits/; synth patches the synth lab's presets and the ones you saved there. Option- or shift-click a fader to reset it. No limiting anywhere: the red light shows when the master goes over full scale (click it to clear).</p>
+    <p class="help">Space plays and stops. Each channel loops its block from bar 1, lined up with the others, whatever their lengths. Blocks are the MIDI files in music/midi/; drum kits the samples in music/drumkits/; synth patches the synth lab's presets and the ones you saved there. Drum channels go straight to the master; every other channel goes through the sidechain bus, which turns them down under the kicks (drum slots A and B, heard before the drum fader, so muting the drums still pumps). Each channel's reverb send is after its fader and mute. Option- or shift-click a fader to reset it. No limiting anywhere: the red light shows when the master goes over full scale (click it to clear).</p>
   </main>
   <div id="start">Click anywhere to start the sound</div>
   <script type="module" src="/src/sequencerLab/page.ts"></script>

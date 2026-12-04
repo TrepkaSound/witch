@@ -16,7 +16,7 @@ Slot letters follow General MIDI's drum map, from MIDI note 36 (C1, as in Ableto
 | Slot | Note | Sound | Slot | Note | Sound |
 |---|---|---|---|---|---|
 | A | C1 (36) | Kick | I | G#1 (44) | Pedal hi-hat |
-| B | C#1 (37) | Side stick | J | A1 (45) | Low tom |
+| B | C#1 (37) | Kick 2 (General MIDI's side stick) | J | A1 (45) | Low tom |
 | C | D1 (38) | Snare | K | A#1 (46) | Open hi-hat |
 | D | D#1 (39) | Clap | L | B1 (47) | Low-mid tom |
 | E | E1 (40) | Electric snare | M | C2 (48) | Hi-mid tom |
@@ -53,3 +53,5 @@ It trims the silence off the end of every WAV here (where the sound drops below 
 - Add a line to `CREDITS.md` here for every sample you didn't make yourself.
 
 How the game uses the kits: `docs/notes/drumkits.md`.
+
+**The two kicks.** Slots A and B are both kicks (the composer, 2026-12-04: "I've made space for two alternative kick drum sounds"), and either one drives the sequencer's sidechain pumping (`docs/notes/sequencer.md`).

@@ -10,9 +10,9 @@ export const KITS = 16;
 /** The General MIDI note of slot 0 (C1). */
 export const FIRST_NOTE = 36;
 
-/** Each slot's General MIDI drum sound. */
+/** Each slot's sound: General MIDI's, except B, a second kick (the composer's; General MIDI has a side stick there). */
 export const SLOT_NAMES = [
-  "kick", "side stick", "snare", "clap", "electric snare", "low floor tom", "closed hi-hat", "high floor tom",
+  "kick", "kick 2", "snare", "clap", "electric snare", "low floor tom", "closed hi-hat", "high floor tom",
   "pedal hi-hat", "low tom", "open hi-hat", "low-mid tom", "hi-mid tom", "crash", "high tom", "ride",
 ] as const;
 
