@@ -113,7 +113,7 @@ export class Sequencer {
 
   /** The tempo changed: from the end of what's scheduled, so nothing already placed moves. */
   setTempo(bpm: number): void {
-    const b = Math.min(300, Math.max(20, bpm));
+    const b = Math.min(300, Math.max(1, bpm)); // (down to 1: the game's world slows to a tenth in a legend's clearing)
     if (this.playing) { this.anchorTime = this.timeOf(this.scheduledTo); this.anchorBeat = this.scheduledTo; }
     this.tempo = b;
   }
@@ -133,6 +133,29 @@ export class Sequencer {
     this.anchorTime = this.ctx.currentTime + 0.05; this.anchorBeat = 0; this.scheduledTo = 0;
     this.timer = setInterval(() => this.schedule(), EVERY);
     this.schedule();
+  }
+
+  /** Play from the song's beat `beat`, now (on another clock's beat: `follow` keeps it there). */
+  playFrom(beat: number): void {
+    this.stop();
+    this.setTune(this.tune?.parts ?? null, this.tune?.barBeats);
+    this.anchorTime = this.ctx.currentTime; this.anchorBeat = beat; this.scheduledTo = beat;
+    this.timer = setInterval(() => this.schedule(), EVERY);
+    this.schedule();
+  }
+
+  /** Kept on another clock's beat (the game's: docs/notes/sequencer.md, In the game): the song should be at `beat` now, going at
+   *  `bpm`. A small difference is taken up by playing up to 5% faster or slower; more than a beat is a jump (everything
+   *  sounding let go, and on from there). */
+  follow(beat: number, bpm: number): void {
+    if (!this.playing) return;
+    const off = beat - this.beatAt();
+    if (Math.abs(off) > 1) {
+      for (const c of this.channels) c.silence();
+      this.anchorTime = this.ctx.currentTime; this.anchorBeat = beat; this.scheduledTo = beat; this.tempo = Math.max(1, bpm);
+      return;
+    }
+    this.setTempo(bpm * (1 + Math.max(-0.05, Math.min(0.05, off * 0.5))));
   }
 
   stop(): void {

@@ -7,7 +7,7 @@ import { DrumKitSamples, drumKitFiles } from "../platform/audio/drumKits";
 import { loadMidiBlocks } from "../platform/audio/midiBlocks";
 import { INIT_PATCH, type SynthPatch } from "../platform/audio/monosynth";
 import { Sequencer } from "../platform/audio/sequencer";
-import { loadTunes, sectionNames, tuneChannels, type Tune, type TuneChannel, type TunePart } from "../platform/audio/tunes";
+import { loadTunes, sectionNames, tuneChannels, type Tune, type TuneChannel } from "../platform/audio/tunes";
 import { REVERB_DEFAULTS, SIDECHAIN_DEFAULTS, type ReverbSettings, type SidechainSettings } from "../platform/audio/sequencerBuses";
 import { SPACE_DEFAULTS, type SpaceSettings } from "../platform/audio/sequencerSpace";
 import { fromPad, toPad } from "../rules/spacePad";
@@ -21,7 +21,8 @@ import { TUNE } from "../rules/tunePlayer";
 import { NOTE_NAMES } from "../rules/tunes";
 import { patchEditor } from "../synthLab/editor";
 import { PRESETS } from "../synthLab/presets";
-import { readMix, writeMix, type TuneMix } from "./tuneMixes";
+import { readMix, writeMix, type TuneMix } from "../platform/audio/tuneMixes";
+import { addTune, LAB, labPatches as myPatches, samePatch, STRIP_OFF } from "../platform/audio/tuneChannels";
 
 const STORE = "witch.sequencer";
 const $ = <T extends HTMLElement>(sel: string) => document.querySelector<T>(sel)!;
@@ -47,7 +48,7 @@ type Buses = Pick<TuneMix, "master" | "reverb" | "sidechain">;
  *  binaural mix asked for (heard only as far as the pad is out of its middle). */
 type SavedSpace = SpaceSettings & { pad?: { x: number; y: number } };
 const preset = (name: string) => ({ ...(PRESETS.find(p => p.name === name) ?? INIT_PATCH) });
-const off = { volume: 0, pan: 0, mute: false, solo: false, send: FADER_MIN };
+const off = STRIP_OFF;
 const DEFAULTS: Saved = { tempo: 124, master: 0, sidechain: SIDECHAIN_DEFAULTS, reverb: REVERB_DEFAULTS, space: SPACE_DEFAULTS, tune: null, tuneMix: {}, tuneBuses: {}, channels: [
   { ...off, name: "Drums", source: { kind: "drums", kit: 0 }, block: "Coven house 1" },
   { ...off, name: "Bass", source: { kind: "synth", patch: preset("Acid bass") }, block: null },
@@ -74,11 +75,6 @@ const save = () => {
   try { localStorage.setItem(STORE, JSON.stringify(saved)); } catch { /* storage refused */ }
   mixButton();
 };
-/** The synth lab's saved patches (synth-lab.html keeps them on this browser). */
-const LAB = "witch.synthLab";
-function myPatches(): SynthPatch[] {
-  try { return (JSON.parse(localStorage.getItem(LAB) ?? "null") as { mine?: SynthPatch[] } | null)?.mine ?? []; } catch { return []; }
-}
 /** A patch kept with the synth lab's own (read afresh, so a synth lab open in another tab loses nothing). */
 function keepInLab(p: SynthPatch): void {
   try {
@@ -87,8 +83,6 @@ function keepInLab(p: SynthPatch): void {
     localStorage.setItem(LAB, JSON.stringify(lab));
   } catch { /* storage refused */ }
 }
-/** The same sound (a patch saved before a knob was added gets that knob's default). */
-const samePatch = (a: SynthPatch, b: SynthPatch) => JSON.stringify({ ...INIT_PATCH, ...a }) === JSON.stringify({ ...INIT_PATCH, ...b });
 
 // ---- starting: the sound needs a press first ----
 let starting: Promise<Sequencer> | null = null;
@@ -121,24 +115,6 @@ function playingTune(): { tune: Tune; parts: TuneChannel[] } | null {
   if (!sectionNames(tune).includes(c.section)) c.section = sectionNames(tune)[0]; // (a section since renamed or gone)
   return { tune, parts: tuneChannels(tune) };
 }
-const sameSource = (a: Source, b: Source) => a.kind === b.kind && (a.kind === "drums" ? a.kit === (b as typeof a).kit : samePatch(a.patch, (b as typeof a).patch));
-/** The sound a part's file names: "kitA" a drum kit; else a synth patch by name (the synth lab's saved ones, then the presets;
- *  capitals don't matter); missing, the init patch under that name. */
-function partSource(patch: string): { source: Source; missing: boolean } {
-  const kit = /^kit\s*([a-p])$/i.exec(patch);
-  if (kit) return { source: { kind: "drums", kit: kit[1].toUpperCase().charCodeAt(0) - 65 }, missing: false };
-  const find = (list: SynthPatch[]) => list.find(p => p.name.toLowerCase() === patch.toLowerCase());
-  const found = find(myPatches()) ?? find(PRESETS);
-  return { source: { kind: "synth", patch: { ...(found ?? INIT_PATCH), name: found?.name ?? patch } }, missing: !found };
-}
-/** A part's channel: its mix as last left, its sound the file's patch unless you changed or edited it here. */
-function partSettings(folder: string, p: TunePart): { settings: ChannelSettings; missing: boolean } { // (p: the part's sound's file)
-  const kept = saved.tuneMix[`${folder}/${p.part}`] ?? mixes.get(folder)?.parts[p.part], { source, missing } = partSource(p.patch);
-  const stand = { kind: "synth" as const, patch: { ...INIT_PATCH, name: p.patch } }; // (what a missing patch plays)
-  const own = kept && !sameSource(kept.source, source) && !sameSource(kept.source, stand); // (changed or edited here: kept)
-  const settings = { ...off, ...kept, name: kept?.name ?? p.part, block: null, source: own ? kept.source : source };
-  return { settings, missing: missing && !own };
-}
 /** The channels made afresh: a tune's parts, or the loose channels. */
 async function buildChannels(): Promise<void> {
   const s = seq!;
@@ -146,16 +122,10 @@ async function buildChannels(): Promise<void> {
   for (const c of [...s.channels]) s.removeChannel(c);
   const t = playingTune(), missing: string[] = [];
   if (t) {
-    for (const [i, p] of t.parts.entries()) {
-      const made = partSettings(t.tune.folder, p.sound);
-      if (made.missing) missing.push(`Tunes: ${p.sound.file}: no synth patch called "${p.sound.patch}" in the synth lab or the presets: playing the Init patch. Save one with that name in the synth lab, then reload.`);
-      const ch = await s.addChannel(made.settings); ch.part = i;
-    }
-    const file = (f: TunePart) => ({ barsPer: f.play.barsPer, variations: f.play.variations });
-    s.setTune(t.parts.map((p, i) => ({ pitched: s.channels[i].settings.source.kind === "synth", everywhere: p.everywhere && file(p.everywhere),
-      sections: Object.fromEntries(Object.entries(p.sections).map(([k, f]) => [k, file(f)])) })), t.parts[0]?.sound.play.barBeats ?? 4);
+    const folder = t.tune.folder;
+    missing.push(...await addTune(s, t.tune, t.parts, part => saved.tuneMix[`${folder}/${part}`] ?? mixes.get(folder)?.parts[part]));
     s.plan!.intensity = saved.tune!.intensity; s.plan!.wantSection = saved.tune!.section;
-    s.plan!.wantShift = saved.tune!.transpose ?? 0; s.plan!.wantMode = modeNamed(saved.tune!.mode ?? null); s.plan!.root = t.tune.key.root;
+    s.plan!.wantShift = saved.tune!.transpose ?? 0; s.plan!.wantMode = modeNamed(saved.tune!.mode ?? null);
   } else {
     s.setTune(null);
     for (const c of saved.channels) await s.addChannel(c);

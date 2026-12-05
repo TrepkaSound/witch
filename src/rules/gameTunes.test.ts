@@ -1,0 +1,49 @@
+import { describe, expect, it } from "vitest";
+import { newGame } from "./game";
+import { GAME_TUNES, songStart, tuneIntensity, tuneOnScreen, tuneSection, tuneSource, tuneSpace } from "./gameTunes";
+import type { MusicCue } from "./musicPlan";
+import { TUNING } from "./tuning";
+
+const cue = (c: Partial<MusicCue>): MusicCue => ({ waves: [], nextAt: Infinity, bootUntil: 0, knockedOut: false, siege: 0, ...c });
+
+describe("the composer's tunes in the game", () => {
+  it("rises with the waves (up to a cap), a siege and a legend, and falls when she's knocked out", () => {
+    expect(tuneIntensity(cue({}))).toBeCloseTo(GAME_TUNES.base);
+    expect(tuneIntensity(cue({ waves: [1, 9] }))).toBeGreaterThan(tuneIntensity(cue({ waves: [1] })));
+    expect(tuneIntensity(cue({ waves: Array(40).fill(0) }))).toBeCloseTo(GAME_TUNES.waveTop);
+    expect(tuneIntensity(cue({ siege: 1, legend: 1, waves: Array(40).fill(0) }))).toBe(1);
+    expect(tuneIntensity(cue({ knockedOut: true }))).toBe(0);
+  });
+
+  it("picks a section by intensity, keeping the one playing near its edge", () => {
+    const s = ["a", "b", "c"];
+    expect(tuneSection(0.1, s, null)).toBe("a");
+    expect(tuneSection(0.5, s, null)).toBe("b");
+    expect(tuneSection(0.95, s, null)).toBe("c");
+    expect(tuneSection(0.36, s, "a")).toBe("a"); // (just past a's edge at 1/3: kept)
+    expect(tuneSection(0.45, s, "a")).toBe("b");
+    expect(tuneSection(0.5, [], null)).toBe("");
+  });
+
+  it("hears the source's distance and direction, 0 up the screen (north, -z) and 90 to the right", () => {
+    const at = { x: 0, z: 0 };
+    expect(tuneSpace(at, { x: 0, z: -10 }, true)).toEqual({ distance: 10, direction: 0, binaural: 0 });
+    expect(tuneSpace(at, { x: 10, z: 0 }, false).direction).toBeCloseTo(90);
+    expect(tuneSpace(at, { x: -10, z: 0 }, false).direction).toBeCloseTo(-90);
+    expect(Math.abs(tuneSpace(at, { x: 0, z: 10 }, false).direction)).toBeCloseTo(180);
+    expect(tuneSpace(at, { x: 0, z: 10 }, false).binaural).toBe(1);
+  });
+
+  it("starts the song on the bar line", () => {
+    expect(songStart(13.5, 4)).toBe(12);
+    expect(songStart(0, 4)).toBe(0);
+  });
+
+  it("finds no soundsystem at the start of a night, and sees what's under the camera on screen and far off not", () => {
+    const g = newGame(5, TUNING);
+    expect(tuneSource(g, g.witch)).toBeNull();
+    expect(tuneOnScreen(g, g.witch.x, g.witch.z, 16 / 9)).toBe(true);
+    expect(tuneOnScreen(g, g.witch.x + 500, g.witch.z, 16 / 9)).toBe(false);
+    expect(tuneOnScreen(g, g.witch.x, g.witch.z - 500, 16 / 9)).toBe(false);
+  });
+});

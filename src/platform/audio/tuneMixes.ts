@@ -1,8 +1,8 @@
-// A tune's saved mix (tools/tuneMix.ts; docs/notes/sequencer.md, Tunes): music/tunes/<tune>/mix.json, its parts' strips (by part
+// A tune's saved mix (tools/tuneMix.ts; docs/notes/sequencer.md, Tunes; used by the sequencer page and the game): music/tunes/<tune>/mix.json, its parts' strips (by part
 // name: the same in every section) and the buses. Read through the dev server while composing (so a mix just saved is what's
 // read), and from the files bundled with a build.
-import type { ReverbSettings, SidechainSettings } from "../platform/audio/sequencerBuses";
-import type { ChannelSettings } from "../platform/audio/sequencerChannel";
+import type { ReverbSettings, SidechainSettings } from "./sequencerBuses";
+import type { ChannelSettings } from "./sequencerChannel";
 
 export interface TuneMix { master: number; reverb: ReverbSettings; sidechain: SidechainSettings; parts: Record<string, ChannelSettings> }
 
