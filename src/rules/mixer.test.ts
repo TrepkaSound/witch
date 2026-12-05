@@ -1,20 +1,16 @@
 import { describe, expect, it } from "vitest";
-import { audible, KICK_SLOTS, SIDECHAIN, sidechainReduction, sidechainThreshold } from "./mixer";
+import { audible, KICK_SLOTS, SIDECHAIN, sidechainReduction } from "./mixer";
 
-describe("the sidechain compressor's curve", () => {
+describe("the sidechain's ducking", () => {
   it("is keyed by the two kicks, slots A and B", () => expect(KICK_SLOTS).toEqual([0, 1]));
   it("does nothing at amount 0, however loud the kick", () => expect(sidechainReduction(6, 0)).toBe(0));
-  it("lowers the threshold with the amount, to -50 dBFS at full", () => {
-    expect(sidechainThreshold(0.5)).toBe(-25);
-    expect(sidechainThreshold(1)).toBe(-SIDECHAIN.thresholdRange);
-    expect(sidechainThreshold(2)).toBe(-50);
+  it("ducks by the amount's depth while the kick is over the threshold, whatever its level", () => {
+    expect(sidechainReduction(-13.7, 0.5)).toBe(12); expect(sidechainReduction(-10.1, 0.5)).toBe(12);
+    expect(sidechainReduction(-17, 0.5)).toBe(0);
+    expect(sidechainReduction(-17, 0.5, -20)).toBe(12);
   });
-  it("turns down by 9/10 of how far the kick is over the threshold (10:1)", () => {
-    expect(sidechainReduction(-15, 0.5)).toBeCloseTo(9);
-    expect(sidechainReduction(-30, 0.5)).toBe(0);
-  });
-  it("turns down about 6 dB for kit A's kick (-14 dBFS at velocity 100) at the default amount", () => {
-    expect(sidechainReduction(-13.7, SIDECHAIN.amount)).toBeCloseTo(5.67);
+  it("ducks about 10 dB at the default amount, and kit A's kicks (-13.7, -10.1 dBFS) pass the default threshold", () => {
+    expect(sidechainReduction(-13.7, SIDECHAIN.amount)).toBeCloseTo(9.6);
   });
 });
 

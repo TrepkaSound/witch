@@ -70,6 +70,21 @@
     #tuneBar label { display: flex; gap: 6px; align-items: center; color: var(--dim); }
     #tuneBar label.inline { flex-direction: row; }
     #tuneBar label.inline input { width: 160px; accent-color: var(--accent); }
+    #tuneBar button.changed { background: var(--accent); color: var(--bg); border-color: var(--accent); }
+    #tuneBar button:disabled { color: var(--dim); cursor: default; }
+    #tuneBar .mixNote { color: #f2b35b; font-size: 12px; }
+    #tuneBar input[type=number] { width: 56px; text-align: center; }
+    #tuneBar label button { padding: 4px 9px; }
+    .spacePad svg { width: 100%; aspect-ratio: 1; display: block; touch-action: none; cursor: crosshair; outline: none; }
+    .spacePad svg:focus-visible { outline: 1px solid var(--accent); border-radius: 50%; }
+    .spacePad .rim { fill: var(--bg); stroke: #6b5d86; stroke-width: 0.014; }
+    .spacePad .ring { fill: none; stroke: #6b5d86; stroke-width: 0.008; stroke-dasharray: 0.03 0.025; }
+    .spacePad .ringLabel, .spacePad .ahead { fill: var(--dim); font-size: 0.085px; }
+    .spacePad .ahead { text-anchor: middle; }
+    .spacePad .zone { fill: #4a3d60; opacity: 0.55; }
+    .spacePad .head { fill: var(--dim); }
+    .spacePad .dot { fill: var(--accent); stroke: var(--bg); stroke-width: 0.015; }
+    .spacePad .val { font-size: 12px; color: var(--dim); text-align: center; margin-top: 4px; }
     .part { font-size: 12px; color: var(--dim); display: flex; flex-direction: column; gap: 2px; }
     .part .now { color: var(--accent); font-variant-numeric: tabular-nums; min-height: 1.3em; }
     .part .now.flash { animation: flash .6s ease-out; }
@@ -92,7 +107,7 @@
   <main>
     <div id="strips"></div>
     <div id="problems"></div>
-    <p class="help">Space plays and stops. Pick a tune (the folders in music/tunes/) and its channels become the section's parts: each picks a variation at its own boundaries, near the intensity (left calm, right busy), at random; something changes every 8 bars; a new key comes in at the next 8-bar line (drums don't move). Each channel loops its block from bar 1, lined up with the others, whatever their lengths. Blocks are the MIDI files in music/midi/; drum kits the samples in music/drumkits/; synth patches the synth lab's presets and the ones you saved there. Drum channels go straight to the master; every other channel goes through the sidechain bus, which turns them down under the kicks (drum slots A and B, heard before the drum fader, so muting the drums still pumps). Each channel's reverb send is after its fader and mute. Edit patch opens a synth channel's patch with the synth lab's knobs, changing it live as it plays (balance with the patch's own volume where you can); Save to the synth lab keeps it there too. Option- or shift-click a fader to reset it. No limiting anywhere: the red light shows when the master goes over full scale (click it to clear).</p>
+    <p class="help">Space plays and stops. Pick a tune (the folders in music/tunes/) and its channels become its parts, a strip each: every 8 bars each picks a variation near the intensity (left calm, right busy), at random, or rests (fewer play at low intensity); something changes every 8 bars. A new section, transposition or mode, picked while it plays, comes in at the next 4-bar line (drums don't move). Each channel loops its block from bar 1, lined up with the others, whatever their lengths. Blocks are the MIDI files in music/midi/; drum kits the samples in music/drumkits/; synth patches the synth lab's presets and the ones you saved there. Drum channels go straight to the master; every other channel goes through the sidechain bus, which ducks them by the Amount while a kick is over the Threshold (drum slots A and B, heard before the drum fader, so muting the drums still pumps). Each channel's reverb send is after its fader and mute. Edit patch opens a synth channel's patch with the synth lab's knobs, changing it live as it plays (balance with the patch's own volume where you can); Save to the synth lab keeps it there too. Space, after the master: drag the dot on the pad. The middle is the music as mixed; further out, the level drops 6 dB each doubling from 10 m (no floor), air takes the highs and the land's reverb comes in, and the binaural panner places it round your head (use headphones), as much as Binaural mix says; On screen fades the binaural mix to 0% (off screen: back to 100%). Option- or shift-click a fader to reset it. No limiting anywhere: the red light shows when the master goes over full scale (click it to clear).</p>
   </main>
   <div id="editor" hidden>
     <header><span id="editorTitle"></span><span class="grow"></span><button id="editorSave" type="button">Save to the synth lab…</button><button id="editorClose" type="button">Close</button></header>

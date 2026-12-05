@@ -10,6 +10,7 @@ import { beatsToSeconds, loopEvents } from "../../rules/sequencer";
 import { TunePlan, type PlayPart } from "../../rules/tunePlayer";
 import type { DrumKitSamples } from "./drumKits";
 import { Channel, dbGain, type ChannelSettings } from "./sequencerChannel";
+import { measurePanner, SPACE_DEFAULTS, SpaceStage, type SpaceSettings } from "./sequencerSpace";
 import { REVERB_DEFAULTS, ReverbBus, SIDECHAIN_DEFAULTS, SidechainBus, type ReverbSettings, type SidechainSettings } from "./sequencerBuses";
 
 /** How far ahead notes are scheduled (seconds), and how often (ms). */
@@ -23,6 +24,9 @@ export class Sequencer {
   readonly reverb: ReverbBus;
   sidechainSettings: SidechainSettings = { ...SIDECHAIN_DEFAULTS };
   reverbSettings: ReverbSettings = { ...REVERB_DEFAULTS };
+  /** where the music is heard from: distance and binaural direction, after the master fader */
+  readonly space: SpaceStage;
+  spaceSettings: SpaceSettings = { ...SPACE_DEFAULTS };
   /** beats a minute */
   tempo = 124;
   /** a tune's section playing (its channels' `part`s index its parts), made afresh at each play; null: channels loop blocks */
@@ -34,16 +38,20 @@ export class Sequencer {
 
   constructor(readonly ctx: BaseAudioContext, private kits: DrumKitSamples, public blocks: Map<string, MidiBlock>, destination: AudioNode = ctx.destination) {
     this.master = ctx.createGain(); this.masterMeter = ctx.createAnalyser(); this.masterMeter.fftSize = 1024;
-    this.master.connect(this.masterMeter); this.masterMeter.connect(destination);
+    this.space = new SpaceStage(ctx);
+    this.master.connect(this.space.input); this.space.output.connect(this.masterMeter); this.masterMeter.connect(destination);
     this.sidechain = new SidechainBus(ctx, this.master);
     this.reverb = new ReverbBus(ctx, this.sidechain.input);
   }
 
   /** The buses made ready (the compressor's code loaded) and set. */
   async start(): Promise<void> {
-    await this.sidechain.start();
+    const [, panner] = await Promise.all([this.sidechain.start(), measurePanner(this.ctx.sampleRate)]);
+    this.space.calibrate(panner);
     this.setSidechain(this.sidechainSettings); this.setReverb(this.reverbSettings);
   }
+
+  setSpace(s: SpaceSettings): void { this.spaceSettings = s; this.space.set(s); }
 
   setSidechain(s: SidechainSettings): void { this.sidechainSettings = s; this.sidechain.set(s); }
 
@@ -110,12 +118,12 @@ export class Sequencer {
     this.tempo = b;
   }
 
-  /** A tune's section to play (or null: blocks again): its parts, in the order the channels' `part`s count. */
+  /** A tune to play (or null: blocks again): its parts, in the order the channels' `part`s count. */
   setTune(parts: PlayPart[] | null, barBeats = 4): void {
     const keep = this.plan;
     this.tune = parts && { parts, barBeats };
     this.plan = parts && new TunePlan(parts, barBeats);
-    if (this.plan && keep) { this.plan.intensity = keep.intensity; this.plan.wantShift = keep.wantShift; }
+    if (this.plan && keep) { this.plan.intensity = keep.intensity; this.plan.wantShift = keep.wantShift; this.plan.wantMode = keep.wantMode; this.plan.root = keep.root; this.plan.wantSection = keep.wantSection; }
   }
 
   /** Play from beat 0 (bar 1), a moment from now. */

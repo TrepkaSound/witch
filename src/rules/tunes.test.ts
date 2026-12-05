@@ -18,11 +18,12 @@ describe("tune names", () => {
     expect(parseTuneFolder("house1")).toBeNull();
     expect(keyName({ root: 6, mode: "minor" })).toBe("F#m");
   });
-  it("reads a part file's section, part, variation length and patch", () => {
-    expect(parseTuneFile("music/tunes/house1 Ec/a_bass_4_bass basic.mid")).toEqual({ section: "a", part: "bass", bars: 4, patch: "bass basic" });
-    expect(parseTuneFile("a_drums_4_kitA.mid")?.patch).toBe("kitA");
-    expect(parseTuneFile("a_pad_8_my_pad.mid")?.patch).toBe("my_pad");
-    expect(parseTuneFile("a_bass_x_thing.mid")).toBeNull();
+  it("reads a part file's part, variation length, patch and section (the section last, and optional)", () => {
+    expect(parseTuneFile("music/tunes/house1 Ec/bass_4_bass basic_a.mid")).toEqual({ part: "bass", bars: 4, patch: "bass basic", section: "a" });
+    expect(parseTuneFile("drums_4_kitA.mid")).toEqual({ part: "drums", bars: 4, patch: "kitA", section: null });
+    expect(parseTuneFile("pad_8_my_pad_b.mid")).toBeNull(); // (a patch's name can't hold an underscore)
+    expect(parseTuneFile("bass_x_thing.mid")).toBeNull();
+    expect(parseTuneFile("a_bass_4_bass basic.mid")).toBeNull(); // (the old order, section first)
     expect(parseTuneFile("groove.mid")).toBeNull();
   });
 });
@@ -62,7 +63,7 @@ describe("the tunes in music/tunes", () => {
     expect(parseTuneFolder(folder), `the folder "${folder}" should end in a key, like "house1 Ec"`).not.toBeNull();
     for (const f of readdirSync(join(root, folder)).filter(f => /\.midi?$/i.test(f))) {
       const name = parseTuneFile(f);
-      expect(name, `${f} should be named section_part_length_patch.mid`).not.toBeNull();
+      expect(name, `${f} should be named part_length_patch[_section].mid`).not.toBeNull();
       const s = readSmf(new Uint8Array(readFileSync(join(root, folder, f))));
       if ("error" in s) throw new Error(`${f}: ${s.error}`);
       const v = toVariations(s, name!.bars);

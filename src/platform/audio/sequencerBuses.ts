@@ -10,9 +10,9 @@ import { SIDECHAIN_WORKLET } from "./sidechainWorklet";
 import { dbGain } from "./sequencerChannel";
 import { loadWorklet } from "./worklets";
 
-export interface SidechainSettings { amount: number; release: number }
+export interface SidechainSettings { amount: number; release: number; threshold: number }
 export interface ReverbSettings { volume: number; mute: boolean; solo: boolean; decay: number; pump: boolean }
-export const SIDECHAIN_DEFAULTS: SidechainSettings = { amount: SIDECHAIN.amount, release: SIDECHAIN.release };
+export const SIDECHAIN_DEFAULTS: SidechainSettings = { amount: SIDECHAIN.amount, release: SIDECHAIN.release, threshold: SIDECHAIN.threshold };
 export const REVERB_DEFAULTS: ReverbSettings = { volume: 0, mute: false, solo: false, decay: REVERB.decay, pump: true };
 
 export class SidechainBus {
@@ -41,6 +41,7 @@ export class SidechainBus {
     if (!this.node) return;
     const t = this.ctx.currentTime, p = (n: string) => this.node!.parameters.get(n)!;
     p("amount").setValueAtTime(Math.min(1, Math.max(0, s.amount)), t);
+    p("threshold").setValueAtTime(Math.min(SIDECHAIN.thresholdMax, Math.max(SIDECHAIN.thresholdMin, s.threshold ?? SIDECHAIN.threshold)), t);
     p("release").setValueAtTime(Math.min(SIDECHAIN.releaseMax, Math.max(SIDECHAIN.releaseMin, s.release)), t);
   }
 }

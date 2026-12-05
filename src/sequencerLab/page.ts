@@ -7,16 +7,21 @@ import { DrumKitSamples, drumKitFiles } from "../platform/audio/drumKits";
 import { loadMidiBlocks } from "../platform/audio/midiBlocks";
 import { INIT_PATCH, type SynthPatch } from "../platform/audio/monosynth";
 import { Sequencer } from "../platform/audio/sequencer";
-import { loadTunes, type Tune, type TunePart } from "../platform/audio/tunes";
+import { loadTunes, sectionNames, tuneChannels, type Tune, type TuneChannel, type TunePart } from "../platform/audio/tunes";
 import { REVERB_DEFAULTS, SIDECHAIN_DEFAULTS, type ReverbSettings, type SidechainSettings } from "../platform/audio/sequencerBuses";
+import { SPACE_DEFAULTS, type SpaceSettings } from "../platform/audio/sequencerSpace";
+import { fromPad, toPad } from "../rules/spacePad";
+import { spacePad } from "./spacePad";
 import { FADER_MAX, FADER_MIN, peakOf, type Channel, type ChannelSettings, type Source } from "../platform/audio/sequencerChannel";
 import { kitsFound, letter } from "../rules/drumKits";
 import { REVERB, SIDECHAIN } from "../rules/mixer";
 import { barAndBeat } from "../rules/sequencer";
-import { keyShift } from "../rules/tunePlayer";
+import { MODES, modeNamed } from "../rules/modes";
+import { TUNE } from "../rules/tunePlayer";
 import { NOTE_NAMES } from "../rules/tunes";
 import { patchEditor } from "../synthLab/editor";
 import { PRESETS } from "../synthLab/presets";
+import { readMix, writeMix, type TuneMix } from "./tuneMixes";
 
 const STORE = "witch.sequencer";
 const $ = <T extends HTMLElement>(sel: string) => document.querySelector<T>(sel)!;
@@ -27,16 +32,23 @@ const el = <K extends keyof HTMLElementTagNameMap>(tag: K, attrs: Record<string,
   return e;
 };
 
-/** A tune playing: its folder, section, the intensity (0-1) and the key's root chosen (null: as written). */
-interface TuneChoice { folder: string; section: string; intensity: number; root: number | null }
+/** A tune playing: its folder, section, the intensity (0-1), the transposition (semitones) and the mode its pitched parts are
+ *  moved into (rules/modes.ts; null: as written). */
+interface TuneChoice { folder: string; section: string; intensity: number; transpose: number; mode: string | null }
 interface Saved {
-  tempo: number; master: number; channels: ChannelSettings[]; sidechain: SidechainSettings; reverb: ReverbSettings;
+  tempo: number; master: number; channels: ChannelSettings[]; sidechain: SidechainSettings; reverb: ReverbSettings; space: SavedSpace;
   /** null: the channels above, looping blocks; else a tune, its channels' mix kept by "folder/part" */
   tune: TuneChoice | null; tuneMix: Record<string, ChannelSettings>;
+  /** each tune's buses as last left (while it plays, the buses above are its) */
+  tuneBuses: Record<string, Buses>;
 }
+type Buses = Pick<TuneMix, "master" | "reverb" | "sidechain">;
+/** The space as set here: the pad's point (none: placed from the distance and direction, as saved before the pad) and the
+ *  binaural mix asked for (heard only as far as the pad is out of its middle). */
+type SavedSpace = SpaceSettings & { pad?: { x: number; y: number } };
 const preset = (name: string) => ({ ...(PRESETS.find(p => p.name === name) ?? INIT_PATCH) });
 const off = { volume: 0, pan: 0, mute: false, solo: false, send: FADER_MIN };
-const DEFAULTS: Saved = { tempo: 124, master: 0, sidechain: SIDECHAIN_DEFAULTS, reverb: REVERB_DEFAULTS, tune: null, tuneMix: {}, channels: [
+const DEFAULTS: Saved = { tempo: 124, master: 0, sidechain: SIDECHAIN_DEFAULTS, reverb: REVERB_DEFAULTS, space: SPACE_DEFAULTS, tune: null, tuneMix: {}, tuneBuses: {}, channels: [
   { ...off, name: "Drums", source: { kind: "drums", kit: 0 }, block: "Coven house 1" },
   { ...off, name: "Bass", source: { kind: "synth", patch: preset("Acid bass") }, block: null },
   { ...off, name: "Melody", source: { kind: "synth", patch: preset("Fifths lead") }, block: null, volume: -6 },
@@ -46,7 +58,7 @@ function load(): Saved {
     const s = JSON.parse(localStorage.getItem(STORE) ?? "null") as Partial<Saved> | null;
     if (s?.channels) return {
       ...structuredClone(DEFAULTS), ...s, channels: s.channels.map(c => ({ ...off, ...c })), // (saved before the sends: off)
-      sidechain: { ...SIDECHAIN_DEFAULTS, ...s.sidechain }, reverb: { ...REVERB_DEFAULTS, ...s.reverb },
+      sidechain: { ...SIDECHAIN_DEFAULTS, ...s.sidechain }, reverb: { ...REVERB_DEFAULTS, ...s.reverb }, space: { ...SPACE_DEFAULTS, ...s.space }, tuneBuses: s.tuneBuses ?? {},
     };
   } catch { /* none */ }
   return structuredClone(DEFAULTS);
@@ -55,9 +67,12 @@ const saved = load();
 let seq: Sequencer | null = null;
 const save = () => {
   const t = playingTune();
-  if (seq && t) for (const c of seq.channels) { if (c.part !== null) saved.tuneMix[`${t.tune.folder}/${t.parts[c.part].part}`] = c.settings; }
-  else if (seq) saved.channels = seq.channels.map(c => c.settings);
+  if (seq && t) {
+    for (const c of seq.channels) { if (c.part !== null) saved.tuneMix[`${t.tune.folder}/${t.parts[c.part].part}`] = c.settings; }
+    saved.tuneBuses[t.tune.folder] = { master: saved.master, reverb: saved.reverb, sidechain: saved.sidechain };
+  } else if (seq) saved.channels = seq.channels.map(c => c.settings);
   try { localStorage.setItem(STORE, JSON.stringify(saved)); } catch { /* storage refused */ }
+  mixButton();
 };
 /** The synth lab's saved patches (synth-lab.html keeps them on this browser). */
 const LAB = "witch.synthLab";
@@ -83,9 +98,10 @@ function start(): Promise<Sequencer> {
     const kits = new DrumKitSamples(ctx), [{ blocks, problems }, found] = await Promise.all([loadMidiBlocks(), loadTunes()]);
     await kits.ready;
     tunes = found.tunes;
+    await Promise.all(tunes.map(async t => { mixes.set(t.folder, await readMix(t.folder)); }));
     const s = new Sequencer(ctx, kits, blocks);
     s.tempo = saved.tempo; s.setMaster(saved.master);
-    await s.start(); s.setSidechain(saved.sidechain); s.setReverb(saved.reverb);
+    await s.start(); s.setSidechain(saved.sidechain); s.setReverb(saved.reverb); s.setSpace(spaceNow());
     seq = s;
     loadProblems = [...kits.problems.map(p => `Drum kits: ${p}`), ...problems.map(p => `MIDI: ${p}`), ...found.problems.map(p => `Tunes: ${p}`)];
     await buildChannels();
@@ -98,10 +114,12 @@ function start(): Promise<Sequencer> {
 
 // ---- tunes (music/tunes/; rules/tunes.ts, rules/tunePlayer.ts) ----
 let tunes: Tune[] = [], loadProblems: string[] = [];
-/** The tune playing, its section's parts, or null (the channels loop blocks). */
-function playingTune(): { tune: Tune; parts: TunePart[] } | null {
-  const c = saved.tune, tune = c && tunes.find(t => t.folder === c.folder), parts = tune?.sections.get(c!.section);
-  return tune && parts ? { tune, parts } : null;
+/** The tune playing and its parts (a channel each, every section's), or null (the channels loop blocks). */
+function playingTune(): { tune: Tune; parts: TuneChannel[] } | null {
+  const c = saved.tune, tune = c && tunes.find(t => t.folder === c.folder);
+  if (!tune || !c) return null;
+  if (!sectionNames(tune).includes(c.section)) c.section = sectionNames(tune)[0]; // (a section since renamed or gone)
+  return { tune, parts: tuneChannels(tune) };
 }
 const sameSource = (a: Source, b: Source) => a.kind === b.kind && (a.kind === "drums" ? a.kit === (b as typeof a).kit : samePatch(a.patch, (b as typeof a).patch));
 /** The sound a part's file names: "kitA" a drum kit; else a synth patch by name (the synth lab's saved ones, then the presets;
@@ -114,8 +132,8 @@ function partSource(patch: string): { source: Source; missing: boolean } {
   return { source: { kind: "synth", patch: { ...(found ?? INIT_PATCH), name: found?.name ?? patch } }, missing: !found };
 }
 /** A part's channel: its mix as last left, its sound the file's patch unless you changed or edited it here. */
-function partSettings(folder: string, p: TunePart): { settings: ChannelSettings; missing: boolean } {
-  const kept = saved.tuneMix[`${folder}/${p.part}`], { source, missing } = partSource(p.patch);
+function partSettings(folder: string, p: TunePart): { settings: ChannelSettings; missing: boolean } { // (p: the part's sound's file)
+  const kept = saved.tuneMix[`${folder}/${p.part}`] ?? mixes.get(folder)?.parts[p.part], { source, missing } = partSource(p.patch);
   const stand = { kind: "synth" as const, patch: { ...INIT_PATCH, name: p.patch } }; // (what a missing patch plays)
   const own = kept && !sameSource(kept.source, source) && !sameSource(kept.source, stand); // (changed or edited here: kept)
   const settings = { ...off, ...kept, name: kept?.name ?? p.part, block: null, source: own ? kept.source : source };
@@ -129,13 +147,15 @@ async function buildChannels(): Promise<void> {
   const t = playingTune(), missing: string[] = [];
   if (t) {
     for (const [i, p] of t.parts.entries()) {
-      const made = partSettings(t.tune.folder, p);
-      if (made.missing) missing.push(`Tunes: ${p.file}: no synth patch called "${p.patch}" in the synth lab or the presets: playing the Init patch. Save one with that name in the synth lab, then reload.`);
+      const made = partSettings(t.tune.folder, p.sound);
+      if (made.missing) missing.push(`Tunes: ${p.sound.file}: no synth patch called "${p.sound.patch}" in the synth lab or the presets: playing the Init patch. Save one with that name in the synth lab, then reload.`);
       const ch = await s.addChannel(made.settings); ch.part = i;
     }
-    s.setTune(t.parts.map((p, i) => ({ barsPer: p.play.barsPer, variations: p.play.variations, pitched: s.channels[i].settings.source.kind === "synth" })), t.parts[0]?.play.barBeats ?? 4);
-    s.plan!.intensity = saved.tune!.intensity;
-    s.plan!.wantShift = saved.tune!.root === null ? 0 : keyShift(t.tune.key.root, saved.tune!.root);
+    const file = (f: TunePart) => ({ barsPer: f.play.barsPer, variations: f.play.variations });
+    s.setTune(t.parts.map((p, i) => ({ pitched: s.channels[i].settings.source.kind === "synth", everywhere: p.everywhere && file(p.everywhere),
+      sections: Object.fromEntries(Object.entries(p.sections).map(([k, f]) => [k, file(f)])) })), t.parts[0]?.sound.play.barBeats ?? 4);
+    s.plan!.intensity = saved.tune!.intensity; s.plan!.wantSection = saved.tune!.section;
+    s.plan!.wantShift = saved.tune!.transpose ?? 0; s.plan!.wantMode = modeNamed(saved.tune!.mode ?? null); s.plan!.root = t.tune.key.root;
   } else {
     s.setTune(null);
     for (const c of saved.channels) await s.addChannel(c);
@@ -152,30 +172,85 @@ function tuneBar(): void {
   pick.value = t ? t.tune.folder : "";
   pick.addEventListener("change", () => {
     const tune = tunes.find(x => x.folder === pick.value);
-    saved.tune = tune ? { folder: tune.folder, section: [...tune.sections.keys()].sort()[0], intensity: c?.intensity ?? 0.5, root: null } : null;
+    saved.tune = tune ? { folder: tune.folder, section: sectionNames(tune)[0], intensity: c?.intensity ?? 0.5, transpose: 0, mode: null } : null;
+    if (tune) useBuses(saved.tuneBuses[tune.folder] ?? mixes.get(tune.folder) ?? null);
     save(); void buildChannels();
   });
   const tuneLabel = el("label", {}, "Tune "); tuneLabel.append(pick);
   const parts: HTMLElement[] = [tuneLabel];
   if (t && c) {
     const section = el("select", { "aria-label": "Section" });
-    for (const k of [...t.tune.sections.keys()].sort()) section.append(el("option", { value: k }, `Section ${k}`));
+    for (const k of sectionNames(t.tune)) section.append(el("option", { value: k }, k ? `Section ${k}` : "One section"));
     section.value = c.section;
-    section.addEventListener("change", () => { c.section = section.value; save(); void buildChannels(); });
+    // (while playing, it comes in at the next 4-bar line: the composer, 2026-12-05)
+    section.addEventListener("change", () => { c.section = section.value; save(); if (seq?.plan) seq.plan.wantSection = c.section; });
     const inten = fader("Intensity", c.intensity * 100, 0, 100, 1, v => `${Math.round(v)}%`, 50, v => { c.intensity = v / 100; if (seq?.plan) seq.plan.intensity = c.intensity; save(); });
     inten.classList.add("inline");
-    const key = el("select", { "aria-label": "Key" }), mode = t.tune.key.mode === "minor" ? "m" : t.tune.key.mode === "chromatic" ? " chromatic" : "";
-    for (let r = 0; r < 12; r++) key.append(el("option", { value: String(r) }, `${NOTE_NAMES[r]}${mode}${r === t.tune.key.root ? " (as written)" : ""}`));
-    key.value = String(c.root ?? t.tune.key.root);
-    key.addEventListener("change", () => {
-      c.root = Number(key.value); save();
-      if (seq?.plan) seq.plan.wantShift = keyShift(t.tune.key.root, c.root);
-    });
-    const keyLabel = el("label", { title: "Pitched parts move to the new key at the next 8-bar line (drums don't move)" }, "Key "); keyLabel.append(key);
-    parts.push(section, inten, keyLabel);
+    // transposing and the mode, both from the next 4-bar line (drums never move)
+    c.transpose ??= 0;
+    const semis = el("input", { type: "number", min: "-12", max: "12", step: "1", "aria-label": "Transpose (semitones)" });
+    semis.value = String(c.transpose);
+    const setShift = (v: number) => { c.transpose = Math.max(-12, Math.min(12, Math.round(v) || 0)); semis.value = String(c.transpose); save(); if (seq?.plan) seq.plan.wantShift = c.transpose; };
+    semis.addEventListener("change", () => setShift(Number(semis.value)));
+    const down = el("button", { type: "button", title: "Down a semitone" }, "−"), up = el("button", { type: "button", title: "Up a semitone" }, "+");
+    down.addEventListener("click", () => setShift(c.transpose - 1)); up.addEventListener("click", () => setShift(c.transpose + 1));
+    const keyLabel = el("label", { title: "The pitched parts moved up or down, in semitones, at the next 4-bar line (drums don't move)" }, "Transpose "); keyLabel.append(down, semis, up);
+    const mode = el("select", { "aria-label": "Mode" });
+    mode.append(el("option", { value: "" }, "As written"));
+    for (const family of ["Diatonic", "Harmonic minor"] as const) {
+      const g = el("optgroup", { label: family });
+      for (const m of MODES.filter(x => x.family === family)) g.append(el("option", { value: m.name }, `${NOTE_NAMES[t.tune.key.root]} ${m.name}`));
+      mode.append(g);
+    }
+    mode.value = c.mode ?? "";
+    mode.addEventListener("change", () => { c.mode = mode.value || null; save(); if (seq?.plan) seq.plan.wantMode = modeNamed(c.mode); });
+    const modeLabel = el("label", { title: "The pitched parts' notes moved into this mode, on the tune's root (from its folder's name), at the next 4-bar line: a note outside it goes to the nearest note in it. Before transposing. Drums don't move." }, "Mode "); modeLabel.append(mode);
+    parts.push(section, pending, inten, keyLabel, modeLabel, mixSave, mixNote);
   }
   bar.replaceChildren(...parts);
+  mixButton();
 }
+
+// ---- a tune's mix, saved in its folder (tools/tuneMix.ts) ----
+/** each tune's saved mix file (null: none yet) */
+const mixes = new Map<string, TuneMix | null>();
+const mixSave = el("button", { type: "button", title: "Write this tune's mix (every part's strip, the reverb, sidechain and master) to mix.json in its folder" }, "Save mix");
+const mixNote = el("span", { class: "mixNote" });
+/** The buses a tune brings (its own as last left here, or as saved), if any. */
+function useBuses(b: Buses | null): void {
+  if (!b || !seq) return;
+  saved.master = b.master; saved.reverb = { ...REVERB_DEFAULTS, ...b.reverb }; saved.sidechain = { ...SIDECHAIN_DEFAULTS, ...b.sidechain };
+  seq.setMaster(saved.master); seq.setReverb(saved.reverb); seq.setSidechain(saved.sidechain);
+}
+/** The playing tune's mix as it is now: the parts on the strips, over those it has kept here (any section), over the saved file's. */
+function mixNow(folder: string): TuneMix {
+  const parts = { ...mixes.get(folder)?.parts }, t = playingTune();
+  for (const [k, v] of Object.entries(saved.tuneMix)) if (k.startsWith(`${folder}/`)) parts[k.slice(folder.length + 1)] = { ...v, block: null };
+  if (t?.tune.folder === folder) for (const c of seq?.channels ?? []) if (c.part !== null) parts[t.parts[c.part].part] = { ...c.settings, block: null };
+  return { master: saved.master, reverb: saved.reverb, sidechain: saved.sidechain, parts };
+}
+/** The same, whatever order the keys were written in. */
+const sameMix = (a: unknown, b: unknown): boolean => {
+  const norm = (v: unknown): unknown => Array.isArray(v) ? v.map(norm) : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).sort(([x], [y]) => x.localeCompare(y)).map(([k, x]) => [k, norm(x)])) : v;
+  return JSON.stringify(norm(a)) === JSON.stringify(norm(b));
+};
+function mixButton(): void {
+  const t = playingTune();
+  if (!t) return;
+  const changed = !sameMix(mixNow(t.tune.folder), mixes.get(t.tune.folder) ?? null);
+  mixSave.disabled = !changed; mixSave.classList.toggle("changed", changed);
+  mixSave.textContent = changed ? "Save mix" : "Mix saved";
+}
+mixSave.addEventListener("click", () => void (async () => {
+  const t = playingTune();
+  if (!t) return;
+  const mix = mixNow(t.tune.folder), failed = await writeMix(t.tune.folder, mix);
+  mixNote.textContent = failed ?? "";
+  if (!failed) mixes.set(t.tune.folder, structuredClone(mix));
+  mixButton();
+})());
+/** While a new section waits for its 4-bar line: which is playing now, and when the new one comes in. */
+const pending = el("span", { class: "mixNote" });
 /** Per tune channel, what it's playing now ("variation 2 of 5"), shown under its name. */
 const nowEls = new Map<Channel, HTMLElement>();
 
@@ -256,8 +331,9 @@ function strip(ch: Channel): HTMLElement {
   const t = playingTune(), part = t && ch.part !== null ? t.parts[ch.part] : null;
   let block: HTMLElement;
   if (part) { // (a tune's part: its file, and what it's playing now)
-    const n = part.play.variations.length, now = el("span", { class: "now" }, "");
-    block = el("div", { class: "part", title: part.file }, `${n} variation${n === 1 ? "" : "s"} of ${part.play.barsPer} bars`);
+    const now = el("span", { class: "now" }, ""), files = [...(part.everywhere ? [["every section", part.everywhere] as const] : []), ...Object.entries(part.sections).map(([k, f]) => [`section ${k}`, f] as const)];
+    const said = files.map(([where, f]) => `${where}: ${f.play.variations.length} × ${f.play.barsPer} bars`);
+    block = el("div", { class: "part", title: files.map(([, f]) => f.file).join("\n") }, said.join(" · "));
     block.append(now); nowEls.set(ch, now);
   } else {
     const sel = el("select", { "aria-label": "MIDI block" });
@@ -311,10 +387,40 @@ function sidechainStrip(): HTMLElement {
   const set = (change: Partial<SidechainSettings>) => { saved.sidechain = { ...saved.sidechain, ...change }; seq!.setSidechain(saved.sidechain); save(); };
   const gr = el("div", { class: "meter gr", title: "How much it's turning down" }); gr.append(el("i"));
   const grText = el("span", { class: "val", id: "grText" }, "0.0 dB");
-  box.append(el("strong", {}, "Sidechain"), el("span", { class: "note" }, "The synth channels (and the reverb) duck under the kicks, drum slots A and B"),
+  box.append(el("strong", {}, "Sidechain"), el("span", { class: "note" }, "The synth channels (and the reverb) duck under the kicks, drum slots A and B: by the amount, while a kick is over the threshold (kit A's peak at about −14 and −10 dBFS), then back up over the release"),
     fader("Amount", c.amount * 100, 0, 100, 1, v => `${Math.round(v)}%`, SIDECHAIN.amount * 100, v => set({ amount: v / 100 })),
+    fader("Threshold", c.threshold, SIDECHAIN.thresholdMin, SIDECHAIN.thresholdMax, 0.5, v => `${v.toFixed(1)} dBFS`, SIDECHAIN.threshold, v => set({ threshold: v })),
     fader("Release", c.release * 1000, SIDECHAIN.releaseMin * 1000, SIDECHAIN.releaseMax * 1000, 5, v => `${Math.round(v)} ms`, SIDECHAIN.release * 1000, v => set({ release: v / 1000 })),
     el("label", {}, "Turning down"), gr, grText);
+  return box;
+}
+// ---- the space (sequencerSpace.ts): distance and the binaural panner, after the master fader ----
+/** The distance slider: 0-1000 across 10 m to 3 km, evenly by doubling. */
+let fading = 0;
+/** What the space stage plays: the pad's place, the binaural mix only as far as the pad is out of its middle zone. */
+function spaceNow(): SpaceSettings {
+  const sp = saved.space, p = sp.pad ?? toPad(sp.distance, sp.direction), { distance, direction, around } = fromPad(p.x, p.y);
+  return { distance, direction, binaural: sp.binaural * around };
+}
+function spaceStrip(): HTMLElement {
+  const sp = saved.space, box = el("section", { class: "strip bus" });
+  const set = (change: Partial<SavedSpace>) => { saved.space = { ...saved.space, ...change }; seq!.setSpace(spaceNow()); save(); };
+  const mix = fader("Binaural mix", sp.binaural * 100, 0, 100, 1, v => `${Math.round(v)}%`, 0, v => { cancelAnimationFrame(fading); set({ binaural: v / 100 }); });
+  // "when it comes onscreen the mix fades from 100% to 0%" (the composer, 2026-12-05): a second's fade, the slider following
+  const onScreen = toggle("p", "On screen", sp.binaural === 0, () => {
+    const from = saved.space.binaural, to = from > 0 ? 0 : 1, t0 = performance.now(), r = mix.querySelector("input")!, v = mix.querySelector(".val")!;
+    onScreen.classList.toggle("on", to === 0);
+    cancelAnimationFrame(fading);
+    const step = () => {
+      const k = Math.min(1, (performance.now() - t0) / 1000), b = from + (to - from) * k;
+      set({ binaural: b }); r.value = String(b * 100); v.textContent = `${Math.round(b * 100)}%`;
+      if (k < 1) fading = requestAnimationFrame(step);
+    };
+    step();
+  }, "On screen: the music as mixed (binaural 0%). Off screen: heard through the binaural panner (100%). Fades over a second.");
+  const pad = spacePad(sp.pad ?? toPad(sp.distance, sp.direction), p => { const f = fromPad(p.x, p.y); set({ pad: p, distance: f.distance, direction: f.direction }); });
+  box.append(el("strong", {}, "Space"), el("span", { class: "note" }, "Where the music is heard from (drag the dot; the middle is the music as mixed): its distance (level, air, reverb) and direction (the binaural panner: headphones)"),
+    pad, mix, onScreen);
   return box;
 }
 function masterStrip(): HTMLElement {
@@ -330,7 +436,7 @@ function render(): void {
   meterEls.clear(); nowEls.clear();
   const tune = playingTune() !== null;
   $("#addDrums").hidden = tune; $("#addSynth").hidden = tune; // (a tune's channels are its parts)
-  $("#strips").replaceChildren(...seq.channels.map(strip), reverbStrip(), sidechainStrip(), masterStrip());
+  $("#strips").replaceChildren(...seq.channels.map(strip), reverbStrip(), sidechainStrip(), masterStrip(), spaceStrip());
 }
 
 // ---- meters and the position ----
@@ -349,9 +455,13 @@ function meters(): void {
   const beat = seq.playing ? Math.max(0, seq.beatAt()) : 0, plan = seq.plan;
   const at = barAndBeat(beat, plan?.barBeats ?? 4);
   $("#pos").textContent = `Bar ${at.bar} · ${at.beat}`;
+  const want = saved.tune?.section, playingSection = plan && seq.playing ? plan.sectionAt(at.bar - 1) : want;
+  const wait = plan && want !== undefined && playingSection !== want ? `section ${playingSection} playing: ${want} from bar ${Math.floor((at.bar - 1) / TUNE.switchEvery + 1) * TUNE.switchEvery + 1}` : "";
+  if (pending.textContent !== wait) pending.textContent = wait;
   for (const [ch, e] of nowEls) {
     if (ch.part === null || !plan) continue;
-    const n = plan.parts[ch.part].variations.length, text = seq.playing ? `playing ${plan.variationAt(ch.part, at.bar - 1) + 1} of ${n}` : "";
+    const n = plan.countAt(ch.part, at.bar - 1), v = plan.variationAt(ch.part, at.bar - 1);
+    const text = !seq.playing ? "" : !n ? "not in this section" : v < 0 ? "resting" : `playing ${v + 1} of ${n}`;
     if (e.textContent !== text) { e.textContent = text; e.classList.remove("flash"); void e.offsetWidth; e.classList.add("flash"); }
   }
   requestAnimationFrame(meters);

@@ -1,5 +1,5 @@
 // Tunes (music/tunes/README.md; docs/notes/sequencer.md): a folder a tune, "house1 Ec" (its name and key), holding a MIDI file a
-// part and section, "a_bass_4_bass basic.mid" (section, part, variation length in bars, patch), each holding any number of
+// part, "bass_4_bass basic_a.mid" (part, variation length in bars, patch, and its section if it keeps to one), each holding any number of
 // variations of that length, calm to busy (the composer, 2026-12-04: "one midi file will be 20 bars long and include 5 4-bar
 // variations ... can I leave it to the software to figure out how many just by looking?", "the later variations will be busier /
 // heavier"). Plain rules: no Web Audio here.
@@ -25,13 +25,15 @@ export function parseTuneFolder(folder: string): { name: string; key: Key } | nu
 
 export const keyName = (k: Key) => `${NOTE_NAMES[k.root]}${k.mode === "minor" ? "m" : k.mode === "chromatic" ? " chromatic" : ""}`;
 
-/** A part file's name: section, part, variation length (bars), patch ("a_bass_4_bass basic.mid"); null if it isn't one. */
-export function parseTuneFile(file: string): { section: string; part: string; bars: number; patch: string } | null {
-  const base = file.slice(file.lastIndexOf("/") + 1).replace(/\.midi?$/i, ""), bits = base.split("_");
-  if (bits.length < 4) return null;
-  const bars = Number(bits[2]);
+/** A part file's name: part, variation length (bars), patch, then its section if it has one ("bass_4_bass basic_a.mid"; "drums_4_kitA.mid"
+ *  plays in every section: the composer, 2026-12-05: "if no section is stated, then the part can play universally during that
+ *  tune"). Null if it isn't one. The section is the fourth piece, so a patch's name can't hold an underscore. */
+export function parseTuneFile(file: string): { section: string | null; part: string; bars: number; patch: string } | null {
+  const base = file.slice(file.lastIndexOf("/") + 1).replace(/\.midi?$/i, ""), bits = base.split("_").map(b => b.trim());
+  if (bits.length < 3 || bits.length > 4 || bits.some(b => !b)) return null;
+  const bars = Number(bits[1]);
   if (!Number.isInteger(bars) || bars < 1) return null;
-  return { section: bits[0], part: bits[1], bars, patch: bits.slice(3).join("_").trim() };
+  return { part: bits[0], bars, patch: bits[2], section: bits[3] ?? null };
 }
 
 /** A part's variations: each a block of `barsPer` bars, calm (first) to busy (last). */

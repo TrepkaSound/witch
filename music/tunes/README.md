@@ -11,14 +11,14 @@ A folder for each tune, holding its parts as MIDI files, each with a number of *
 
 Every pitched part of a tune is written in that key. The game can then move the whole tune into another key (drums never move). Switching between major and minor comes later.
 
-## A file: section, part, variation length, patch
+## A file: part, variation length, patch, section
 
-`a_drums_4_kitA.mid`, `a_bass_4_Acid bass.mid`, separated by underscores:
+`drums_4_kitA.mid`, `bass_4_Acid bass_a.mid`, separated by underscores:
 
-1. **section:** `a`, `b`, … (any name without an underscore);
-2. **part:** `drums`, `bass`, `melody`, `pad`, … (what the part is; later it may decide how it's mixed or automated);
-3. **variation length** in bars: `4`;
-4. **patch:** a drum kit (`kitA` … `kitP`) or a synth patch by name (one saved in the synth lab on the browser you play it in, then the presets; spaces are fine, capitals don't matter). A name not found plays the Init patch, and the page says so.
+1. **part:** `drums`, `bass`, `melody`, `pad`, … (what the part is; later it may decide how it's mixed or automated);
+2. **variation length** in bars: `4`;
+3. **patch:** a drum kit (`kitA` … `kitP`) or a synth patch by name (one saved in the synth lab on the browser you play it in, then the presets; spaces are fine, capitals don't matter, underscores aren't allowed). A name not found plays the Init patch, and the page says so;
+4. **section** (optional): `a`, `b`, … A part with a section plays only in that section, alongside the section's other parts. A part with **no section plays in every section** of the tune (the composer, 2026-12-05): a drum part that suits them all, say. If a section has its own part of the same name, that one plays there instead.
 
 ## How a file is read
 
@@ -29,8 +29,9 @@ Every pitched part of a tune is written in that key. The game can then move the 
 
 ## How they're played
 
-- The game sets an **intensity** (0 calm, 1 busiest). At each of its own variation boundaries, each part picks a variation near that intensity, with some randomness, so the parts move independently.
+- The game sets an **intensity** (0 calm, 1 busiest). Every 8 bars (or at each variation, if they're longer), each part picks a variation near that intensity, with some randomness, so the parts move independently.
+- **Parts drop out:** at each choice, how many play is drawn from the intensity. At least one always plays, and often not all of them do; down to one alone now and then.
 - Their **collective intensity** is kept close to the game's: if the parts drift heavy or light together, the next pick is nudged back.
 - A part may repeat a variation, but **at least one thing changes every 8 bars**.
-- **Key changes** land on an 8-bar line: the pitched parts move the shorter way round (at most 6 semitones), drums never. Major to minor isn't done yet.
-- Each part's mix (volume, pan, sends, mute, solo, and any patch you change or edit there) is remembered by tune and part.
+- **Transpose** (± semitones) and **Mode** (the diatonic and harmonic minor modes, on the tune's root: each note outside it moved to the nearest note in it) come in at the next 4-bar line, on the pitched parts only; drums never move. So does a new **section** picked while the tune plays: the parts start afresh there.
+- Each part's mix (volume, pan, sends, mute, solo, and any patch you change or edit there) is remembered by tune and part on your browser. **Save mix** writes it, with the reverb, sidechain and master, to `mix.json` in the tune's folder (on the local copy only): commit that with the tune.

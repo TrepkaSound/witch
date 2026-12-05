@@ -4,6 +4,10 @@
 import { WAVES, type SynthPatch } from "./monosynthPatch";
 import { attack, clamp, hold, release, resonanceDb, Shaper, type Lfo } from "./monosynthParts";
 
+/** The retrigger fade (s): long enough not to click, short enough not to be heard as a gap. */
+const FADE = 0.004;
+const FADE_CURVE = Float32Array.from({ length: 33 }, (_, i) => 0.5 + 0.5 * Math.cos((Math.PI * i) / 32));
+
 export class Voice {
   /** the note sounding or releasing (null: never played or stolen-free), when it started and when it was let go */
   note: number | null = null;
@@ -13,6 +17,9 @@ export class Voice {
   private drive: Shaper; private dist: Shaper;
   private f1: BiquadFilterNode; private f2: BiquadFilterNode; private dc: BiquadFilterNode;
   private amp: GainNode;
+  /** after the amp: 1, except for a retrigger's fade (its own gain, so the fade's shape is exact whatever the amp is doing) */
+  private gate: GainNode;
+  private gateFree = 0;
   private patch!: SynthPatch;
   private playedYet = false;
   private ampTouched = false;
@@ -25,7 +32,8 @@ export class Voice {
     this.dc = ctx.createBiquadFilter(); this.dc.type = "highpass"; this.dc.frequency.value = 12; this.dc.Q.value = -3; // (the distortion's lopsided curve leaves an offset: taken out)
     this.amp = ctx.createGain(); this.amp.gain.value = 0;
     this.osc.connect(this.drive.input);
-    this.dist.output.connect(this.dc); this.dc.connect(this.amp); this.amp.connect(out);
+    this.dist.output.connect(this.dc); this.dc.connect(this.amp);
+    this.gate = ctx.createGain(); this.amp.connect(this.gate); this.gate.connect(out);
     for (const l of lfos) {
       l.pitch.connect(this.param("detune")); l.spread.connect(this.param("spread"));
       l.width.connect(this.param("width1")); l.width.connect(this.param("width2"));
@@ -73,6 +81,10 @@ export class Voice {
    *  unless `keepEnvelopes` (legato). */
   play(note: number, velocity: number, legato: boolean, keepEnvelopes: boolean, t: number): void {
     const p = this.patch;
+    // a retrigger while it still sounds: faded out first, quickly, so the waveform doesn't stop mid-cycle (the composer,
+    // 2026-12-05: "clicking sounds when the same note is retriggered before it has gone silent ... Perhaps a very short fade").
+    const sounding = !keepEnvelopes && this.ampTouched && (this.releasedAt < 0 || t < this.releasedAt + 2 * p.ampR);
+    if (sounding) t = this.fadeOut(t);
     this.note = note; this.startedAt = t; this.releasedAt = -1;
     const pitch = this.param("pitch"), target = note + p.octave * 12 + ((Math.random() * 2 - 1) * p.drift) / 100;
     const glide = p.glide > 0 && this.playedYet && (p.glideMode === "always" || legato);
@@ -82,12 +94,25 @@ export class Voice {
     this.setCutoff(t);
     if (keepEnvelopes) return;
     const peak = 1 - p.velocity * (1 - clamp(velocity, 0, 1));
-    // (from silence the first time: with no envelope before it, a browser starts the attack's ramp from when it was asked for, so a
-    // note asked for ahead of time faded in early; later, from wherever the last envelope has it then, so a retrigger doesn't click)
-    attack(this.amp.gain, t, this.ampTouched ? null : 0, peak, peak * p.ampS, p.ampA, p.ampD);
+    // (always from silence: faded out just now, or already quiet. Not "from wherever it is", as before: Chrome starts a ramp
+    // held mid-release from the release's target, 0, not from where it was, which clicked; measured 2026-12-05,
+    // docs/notes/synth-lab.md)
+    attack(this.amp.gain, t, 0, peak, peak * p.ampS, p.ampA, p.ampD);
     this.ampTouched = true;
     const reach = p.filterEnv * 1200;
     for (const f of [this.f1, this.f2]) attack(f.detune, t, 0, reach, reach * p.fltS, p.fltA, p.fltD);
+  }
+
+  /** The voice faded to silence just before `t` (or from `t`, if that's already too soon): returns when the note can start,
+   *  the amp set to 0 there and the gate back at 1. The fade is half a cosine, on the gate. */
+  private fadeOut(t: number): number {
+    const from = Math.max(this.gateFree, t - FADE >= this.ctx.currentTime ? t - FADE : t), end = from + FADE;
+    this.gate.gain.cancelScheduledValues(from);
+    this.gate.gain.setValueCurveAtTime(FADE_CURVE, from, FADE);
+    this.gate.gain.setValueAtTime(1, end);
+    hold(this.amp.gain, end); this.amp.gain.setValueAtTime(0, end);
+    this.gateFree = end;
+    return end;
   }
 
   /** Let go at `t`: the envelopes' release. */
@@ -106,6 +131,6 @@ export class Voice {
     }
     this.osc.port.postMessage("end"); this.osc.disconnect();
     this.drive.dispose(); this.dist.dispose();
-    for (const n of [this.f1, this.f2, this.dc, this.amp]) n.disconnect();
+    for (const n of [this.f1, this.f2, this.dc, this.amp, this.gate]) n.disconnect();
   }
 }

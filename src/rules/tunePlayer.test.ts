@@ -1,10 +1,12 @@
 // Choosing variations (rules/tunePlayer.ts): intensity, the parts' average, the 8-bar rule and key shifts.
 import { describe, expect, it } from "vitest";
 import type { MidiBlock } from "./midiBlocks";
-import { keyShift, levelOf, TunePlan, type PlayPart } from "./tunePlayer";
+import { intoMode, MODES, modeNamed } from "./modes";
+import { chooseEvery, levelOf, TunePlan, type PartFile, type PlayPart } from "./tunePlayer";
 
 const block = (bars: number, note: number): MidiBlock => ({ bars, barBeats: 4, timeSignature: [4, 4], fromBar: 1, problems: [], notes: [{ note, velocity: 100, channel: 0, beat: 0, length: 1 }] });
-const part = (count: number, barsPer = 4, pitched = true): PlayPart => ({ barsPer, pitched, variations: Array.from({ length: count }, (_, i) => block(barsPer, 40 + i)) });
+const file = (count: number, barsPer = 4, first = 40): PartFile => ({ barsPer, variations: Array.from({ length: count }, (_, i) => block(barsPer, first + i)) });
+const part = (count: number, barsPer = 4, pitched = true): PlayPart => ({ pitched, everywhere: file(count, barsPer), sections: {} });
 /** A repeatable random sequence. */
 const seeded = (seed = 1) => () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
 
@@ -14,25 +16,38 @@ describe("choosing variations", () => {
   it("follows the intensity: low picks the early ones, high the late ones", () => {
     const mean = (intensity: number) => {
       const plan = new TunePlan([part(5)], 4, seeded(7)); plan.intensity = intensity;
-      let sum = 0; for (let k = 0; k < 400; k++) sum += plan.variationAt(0, k * 4); return sum / 400;
+      let sum = 0; for (let k = 0; k < 400; k++) sum += plan.variationAt(0, k * 8); return sum / 400;
     };
     expect(mean(0)).toBeLessThan(0.8); expect(mean(1)).toBeGreaterThan(3.2);
     expect(mean(0.5)).toBeGreaterThan(1.5); expect(mean(0.5)).toBeLessThan(2.5);
   });
 
-  it("chooses each part at its own boundaries", () => {
+  it("chooses every 8 bars, or at each variation if they're longer", () => {
+    expect([1, 2, 4, 8, 16, 3].map(b => chooseEvery(file(2, b)))).toEqual([8, 8, 8, 8, 16, 9]);
     const plan = new TunePlan([part(5, 4), part(5, 16)], 4, seeded(3));
-    const slow = [0, 4, 8, 12].map(b => plan.variationAt(1, b));
-    expect(new Set(slow).size).toBe(1);
+    expect(new Set([0, 4, 8, 12].map(b => plan.variationAt(1, b))).size).toBe(1);
+    expect(plan.variationAt(0, 4)).toBe(plan.variationAt(0, 0));
+  });
+
+  it("lets parts drop out, fewer at low intensity, never all of them", () => {
+    const playing = (intensity: number) => {
+      const plan = new TunePlan([part(3), part(3), part(3), part(3), part(3)], 4, seeded(5)); plan.intensity = intensity;
+      const counts: number[] = [];
+      for (let bar = 0; bar < 800; bar += 8) counts.push([0, 1, 2, 3, 4].filter(p => plan.variationAt(p, bar) >= 0).length);
+      return counts;
+    };
+    const calm = playing(0), mid = playing(0.5), busy = playing(1), avg = (c: number[]) => c.reduce((a, b) => a + b, 0) / c.length;
+    for (const c of [calm, mid, busy]) expect(Math.min(...c)).toBeGreaterThanOrEqual(1);
+    expect(avg(calm)).toBeLessThan(avg(mid)); expect(avg(mid)).toBeLessThan(avg(busy));
+    expect(mid.filter(n => n === 1).length).toBeGreaterThan(0); // (one alone, now and then)
+    expect(mid.filter(n => n === 5).length).toBeLessThan(mid.length / 4); // (all together, not often)
   });
 
   it("changes something at every 8-bar line", () => {
     for (let seed = 1; seed < 40; seed++) {
       const plan = new TunePlan([part(3, 4), part(2, 8)], 4, seeded(seed)); plan.intensity = 0;
       for (let line = 8; line <= 64; line += 8) {
-        const before = [plan.variationAt(0, line - 8), plan.variationAt(0, line - 4), plan.variationAt(1, line - 8)];
-        const now = [plan.variationAt(0, line), plan.variationAt(1, line)];
-        const changed = before[1] !== before[0] || now[0] !== before[1] || now[1] !== before[2];
+        const changed = [0, 1].some(p => plan.variationAt(p, line) !== plan.variationAt(p, line - 8));
         expect(changed, `seed ${seed}, bar ${line + 1}`).toBe(true);
       }
     }
@@ -41,21 +56,73 @@ describe("choosing variations", () => {
   it("pulls the parts' average back towards the intensity", () => {
     // with two parts at intensity 0.5, the pair's average stays nearer 0.5 than either part alone wanders
     const plan = new TunePlan([part(5), part(5)], 4, seeded(11));
-    let dev = 0; for (let k = 0; k < 300; k++) { const a = levelOf(plan.variationAt(0, k * 4), 5), b = levelOf(plan.variationAt(1, k * 4), 5); dev += Math.abs((a + b) / 2 - 0.5); }
-    expect(dev / 300).toBeLessThan(0.15);
+    let dev = 0, n = 0;
+    for (let k = 0; k < 600; k++) {
+      const a = plan.variationAt(0, k * 8), b = plan.variationAt(1, k * 8);
+      if (a >= 0 && b >= 0) { dev += Math.abs((levelOf(a, 5) + levelOf(b, 5)) / 2 - 0.5); n++; } // (both playing)
+    }
+    expect(n).toBeGreaterThan(100); expect(dev / n).toBeLessThan(0.15);
   });
 });
 
 describe("events and keys", () => {
-  it("plays each slot's chosen variation at its place, shifted into the key from the next 8-bar line", () => {
-    const plan = new TunePlan([part(1, 4), part(1, 4, false)], 4, seeded());
-    expect(plan.events(0, 0, 16).map(e => [e.beat, e.note])).toEqual([[0, 40]]);
-    plan.wantShift = 3;
-    expect(plan.events(0, 16, 32).map(e => [e.beat, e.note])).toEqual([[16, 40]]); // (bar 5: still the old key)
-    expect(plan.events(0, 32, 48).map(e => [e.beat, e.note])).toEqual([[32, 43]]); // (bar 9: the new one)
-    expect(plan.events(1, 32, 48).map(e => e.note)).toEqual([40]); // (drums don't move)
+  it("plays each slot's chosen variation at its place, shifted from the next 4-bar line", () => {
+    // (one part a plan: a part alone never rests)
+    const plan = new TunePlan([part(1, 4)], 4, seeded()), drums = new TunePlan([part(1, 4, false)], 4, seeded());
+    expect(plan.events(0, 0, 15).map(e => [e.beat, e.note])).toEqual([[0, 40]]); // (bars 1-4, short of the 5th's 32nd before)
+    plan.wantShift = 3; drums.wantShift = 3;
+    expect(plan.events(0, 16, 32).map(e => [e.beat, e.note])).toEqual([[16, 43]]); // (bar 5: the next 4-bar line)
+    expect(drums.events(0, 32, 48).map(e => e.note)).toEqual([40]); // (drums don't move)
   });
-  it("shifts the shorter way round", () => {
-    expect(keyShift(4, 9)).toBe(5); expect(keyShift(4, 11)).toBe(-5); expect(keyShift(4, 10)).toBe(6); expect(keyShift(4, 4)).toBe(0);
+  it("moves the pitched parts' notes into a mode from the next 4-bar line, before transposing; drums never", () => {
+    // notes C, C#, D# over E (written in E): E Phrygian dominant is E F G# A B C D
+    const notes = (ns: number[], pitched = true): PlayPart => ({ pitched, sections: {}, everywhere: { barsPer: 4, variations: [{ ...block(4, 0), notes: ns.map((note, i) => ({ note, velocity: 100, channel: 0, beat: i, length: 1 })) }] } });
+    const plan = new TunePlan([notes([60, 61, 63])], 4, seeded()), drums = new TunePlan([notes([60, 61, 63], false)], 4, seeded());
+    expect(plan.events(0, 0, 15).map(e => e.note)).toEqual([60, 61, 63]); // (bars 1-4: as written)
+    for (const p of [plan, drums]) { p.root = 4; p.wantMode = modeNamed("Phrygian dominant"); p.wantShift = 2; }
+    expect(plan.events(0, 16, 32).map(e => e.note)).toEqual([62, 62, 64]); // (bar 5, the next 4-bar line: C stays; C# and D# halfway, down to C and D; then +2)
+    expect(drums.events(0, 16, 32).map(e => e.note)).toEqual([60, 61, 63]);
+  });
+});
+
+describe("sections", () => {
+  // drums everywhere; a bass in a and another in b; keys only in b
+  const parts = (): PlayPart[] => [
+    { pitched: false, everywhere: file(1, 4, 36), sections: {} },
+    { pitched: true, everywhere: null, sections: { a: file(1, 4, 50), b: file(1, 4, 60) } },
+    { pitched: true, everywhere: null, sections: { b: file(1, 8, 70) } },
+  ];
+  it("plays the section's own files and those for every section; the others rest", () => {
+    const plan = new TunePlan(parts(), 4, seeded(2)); plan.wantSection = "a"; plan.intensity = 1;
+    expect(plan.variationAt(2, 0)).toBe(-1); expect(plan.countAt(2, 0)).toBe(0);
+    expect(plan.events(1, 0, 16).every(e => e.note === 50)).toBe(true);
+  });
+  it("switches at the next 4-bar line while playing, starting the new section's parts there", () => {
+    for (let seed = 1; seed < 20; seed++) {
+      const plan = new TunePlan(parts(), 4, seeded(seed)); plan.wantSection = "a"; plan.intensity = 1;
+      plan.events(1, 0, 6); // (bars 1-2 scheduled)
+      plan.wantSection = "b";
+      expect(plan.sectionAt(3)).toBe("a"); expect(plan.sectionAt(4)).toBe("b");
+      const bass = plan.events(1, 16, 32);
+      for (const e of bass) expect(e.note).toBe(60);
+      // the 8-bar keys start at bar 5 (the switch), their variation from its start
+      if (plan.variationAt(2, 4) >= 0) expect(plan.events(2, 16, 20).map(e => [e.beat, e.note])).toEqual([[16, 70]]);
+    }
+  });
+});
+
+describe("modes", () => {
+  it("has the seven diatonic modes and the seven of the harmonic minor, seven notes each", () => {
+    expect(MODES.length).toBe(14);
+    for (const m of MODES) expect(m.steps.length, m.name).toBe(7);
+    expect(modeNamed("Ionian (major)")!.steps).toEqual([0, 2, 4, 5, 7, 9, 11]);
+    expect(modeNamed("Aeolian (natural minor)")!.steps).toEqual([0, 2, 3, 5, 7, 8, 10]);
+    expect(modeNamed("Harmonic minor")!.steps).toEqual([0, 2, 3, 5, 7, 8, 11]);
+    expect(modeNamed("Phrygian dominant")!.steps).toEqual([0, 1, 4, 5, 7, 8, 10]);
+  });
+  it("leaves notes in the mode, moves the rest to the nearest (a tie down)", () => {
+    const major = modeNamed("Ionian (major)")!;
+    expect([60, 61, 62, 63, 64, 66].map(n => intoMode(n, 0, major))).toEqual([60, 60, 62, 62, 64, 65]);
+    expect(intoMode(61, 1, major)).toBe(61); // (on C#, C# is the root)
   });
 });
