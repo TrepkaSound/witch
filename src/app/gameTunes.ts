@@ -47,7 +47,7 @@ export class TunesInGame {
     // (the tempo the world's full speed's: slowed, in the treehouse or an elder's circle, the song keeps it on its own clock)
     // (the world's time as drawn, between its fixed steps (app/hooks.ts), so the beat followed doesn't jitter by a step)
     const time = Math.max(0, game.clock.time - (1 - (game.alpha ?? 1)) * STEP * (game.timeScale ?? 1)), bpm = bpmAt(game.beat, time), free = (game.timeScale ?? 1) < 1, room = tuneRoom(game);
-    p.update({ beat: beatAt(game.beat, time), bpm, running, free, room, intensity, section: this.section, space: sp && { ...sp, binaural: this.binaural }, volume, lead });
+    p.update({ beat: beatAt(game.beat, time), bpm, running, free, room, wallSweep: game.tuning.camera.house?.ease ?? 1, intensity, section: this.section, space: sp && { ...sp, binaural: this.binaural }, volume, lead });
     if (!this.panel) return;
     const n = p.now(), dir = sp ? (Math.abs(sp.direction) < 1 ? "ahead" : Math.abs(sp.direction) > 179 ? "behind" : `${Math.round(Math.abs(sp.direction))}° ${sp.direction < 0 ? "left" : "right"}`) : "";
     this.panel.show(auto, [

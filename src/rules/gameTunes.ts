@@ -14,7 +14,9 @@ import { calmRingAt } from "./slowTime";
 export const GAME_TUNES = { base: 0.2, perWave: 0.08, waveTop: 0.7, siege: 0.45, legend: 0.35, party: 0.1, knockedOut: -0.3, sectionSlack: 0.06 } as const;
 
 /** Where she hears the music from inside (the composer, 2026-12-06): the treehouse "a LPF on the whole music mix as though we are
- *  hearing it through a wall" (its cutoff, Hz); a sleeping elder's circle "we only hear the 'distance' reverb"; each eased in and
+ *  hearing it through a wall" (its cutoff, Hz), swept down evenly in pitch over the camera's ease into the house
+ *  (camera.house.ease: the composer, 2026-12-06, "it should instead only take a second similar to how long it takes for the camera
+ *  to zoom in on the character when they get there"); a sleeping elder's circle "we only hear the 'distance' reverb", eased in and
  *  out over `ease` seconds (a time constant). */
 export const TUNE_ROOMS = { wallCutoff: 400, ease: 0.3 } as const;
 

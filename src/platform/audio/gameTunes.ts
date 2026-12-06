@@ -15,8 +15,9 @@ export interface TuneFrame {
   /** the world slowed (the treehouse, an elder's circle): the song keeps its own time at `bpm`, not the game's beat, and joins it
    *  again, to the nearest beat, once the world's back to speed (the composer, 2026-12-06: "the tempo should not change") */
   free: boolean;
-  /** where she hears it from inside (rules/gameTunes.ts tuneRoom) */
-  room: "treehouse" | "elder" | null;
+  /** where she hears it from inside (rules/gameTunes.ts tuneRoom), and how long the treehouse's wall takes to close or open (s:
+   *  the camera's ease into the house) */
+  room: "treehouse" | "elder" | null; wallSweep: number;
   intensity: number; section: string;
   /** where it's heard from; null: no soundsystem playing (faded out, kept in time) */
   space: { distance: number; direction: number; binaural: number } | null;
@@ -82,7 +83,10 @@ export class GameTunes {
       s.follow(ahead - this.start, f.bpm);
     }
     if (f.room !== this.room) {
-      this.wall.frequency.setTargetAtTime(f.room === "treehouse" ? TUNE_ROOMS.wallCutoff : OPEN, t, TUNE_ROOMS.ease);
+      // (an even sweep in pitch, from wherever it's got to, done in wallSweep)
+      const fq = this.wall.frequency, from = Math.max(TUNE_ROOMS.wallCutoff, Math.min(OPEN, fq.value));
+      fq.cancelScheduledValues(t); fq.setValueAtTime(from, t);
+      fq.exponentialRampToValueAtTime(f.room === "treehouse" ? TUNE_ROOMS.wallCutoff : OPEN, t + Math.max(0.05, f.wallSweep));
       s.space.reverbOnly(f.room === "elder", TUNE_ROOMS.ease);
       this.room = f.room;
     }
