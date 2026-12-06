@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { newGame } from "./game";
-import { GAME_TUNES, songStart, tuneIntensity, tuneOnScreen, tuneRoom, tuneSection, tuneSource, tuneSpace } from "./gameTunes";
+import { damageBits, damageMask, GAME_TUNES, songStart, tuneIntensity, tuneOnScreen, tuneRoom, tuneSection, tuneSource, tuneSpace } from "./gameTunes";
 import { calm, legendRings } from "./slowTime";
 import type { MusicCue } from "./musicPlan";
 import { TUNING } from "./tuning";
@@ -60,5 +60,25 @@ describe("the composer's tunes in the game", () => {
     expect(tuneRoom(g)).toBeNull();
     g.witch = { ...g.witch, mode: "ground", x: ring!.x + ring!.r + 5 };
     expect(tuneRoom(g)).toBeNull();
+  });
+
+  it("takes bit 17 off at any damage, then 18, 19 and 20 as it grows", () => {
+    expect(damageBits(0)).toEqual([]);
+    expect(damageBits(0.01)).toEqual([17]);
+    expect(damageBits(0.3)).toEqual([17, 18]);
+    expect(damageBits(0.6)).toEqual([17, 18, 19]);
+    expect(damageBits(1)).toEqual([17, 18, 19, 20]);
+    expect(damageMask(0)).toBe(0xffffff);
+    expect(damageMask(1)).toBe(0xffffff & ~(0b1111 << 17));
+  });
+
+  it("counts home's damage from its speakers", () => {
+    const g = newGame(5, TUNING);
+    g.party.spellAt = 0; g.party.bootFrom = -1e6; g.clock.time = 1e5; // (long since booted: every speaker on)
+    const src = () => tuneSource(g, { x: g.map.dancefloor.x, z: g.map.dancefloor.z });
+    expect(src()).not.toBeNull();
+    expect(src()!.damage).toBe(0);
+    g.speakers[0] = "damaged"; g.speakers[1] = "destroyed";
+    expect(src()!.damage).toBeCloseTo(1.5 / g.speakers.length);
   });
 });

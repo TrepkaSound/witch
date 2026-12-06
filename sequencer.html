@@ -25,6 +25,9 @@
     .strip { width: 190px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px; display: flex; flex-direction: column; gap: 8px; }
     .strip.master { border-color: var(--accent); }
     .strip.bus { border-color: #4a3d60; }
+    .bits { display: grid; grid-template-columns: repeat(4, 1fr); gap: 2px 4px; font-size: 11px; font-variant-numeric: tabular-nums; }
+    .bits label { display: flex; align-items: center; gap: 2px; margin: 0; }
+    .bits input { margin: 0; }
     .note { font-size: 11px; color: var(--dim); }
     button.p { font-size: 12px; padding: 4px 6px; }
     button.p.on { background: #f2d65b; color: var(--bg); border-color: #f2d65b; }

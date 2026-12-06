@@ -11,6 +11,7 @@ import { loadTunes, sectionNames, tuneChannels, type Tune, type TuneChannel } fr
 import { REVERB_DEFAULTS, SIDECHAIN_DEFAULTS, type ReverbSettings, type SidechainSettings } from "../platform/audio/sequencerBuses";
 import { SPACE_DEFAULTS, type SpaceSettings } from "../platform/audio/sequencerSpace";
 import { fromPad, toPad } from "../rules/spacePad";
+import { bitsOn, CRUSHER, CRUSHER_OFF, crusherMask, type CrusherSettings } from "../rules/crusher";
 import { spacePad } from "./spacePad";
 import { FADER_MAX, FADER_MIN, peakOf, type Channel, type ChannelSettings, type Source } from "../platform/audio/sequencerChannel";
 import { kitsFound, letter } from "../rules/drumKits";
@@ -38,6 +39,8 @@ const el = <K extends keyof HTMLElementTagNameMap>(tag: K, attrs: Record<string,
 interface TuneChoice { folder: string; section: string; intensity: number; transpose: number; mode: string | null }
 interface Saved {
   tempo: number; master: number; channels: ChannelSettings[]; sidechain: SidechainSettings; reverb: ReverbSettings; space: SavedSpace;
+  /** the bitcrusher's bits on (to test: kept here, not in a tune's mix) */
+  damage: CrusherSettings;
   /** null: the channels above, looping blocks; else a tune, its channels' mix kept by "folder/part" */
   tune: TuneChoice | null; tuneMix: Record<string, ChannelSettings>;
   /** each tune's buses as last left (while it plays, the buses above are its) */
@@ -49,7 +52,7 @@ type Buses = Pick<TuneMix, "master" | "reverb" | "sidechain">;
 type SavedSpace = SpaceSettings & { pad?: { x: number; y: number } };
 const preset = (name: string) => ({ ...(PRESETS.find(p => p.name === name) ?? INIT_PATCH) });
 const off = STRIP_OFF;
-const DEFAULTS: Saved = { tempo: 124, master: 0, sidechain: SIDECHAIN_DEFAULTS, reverb: REVERB_DEFAULTS, space: SPACE_DEFAULTS, tune: null, tuneMix: {}, tuneBuses: {}, channels: [
+const DEFAULTS: Saved = { tempo: 124, master: 0, sidechain: SIDECHAIN_DEFAULTS, reverb: REVERB_DEFAULTS, space: SPACE_DEFAULTS, damage: CRUSHER_OFF, tune: null, tuneMix: {}, tuneBuses: {}, channels: [
   { ...off, name: "Drums", source: { kind: "drums", kit: 0 }, block: "Coven house 1" },
   { ...off, name: "Bass", source: { kind: "synth", patch: preset("Acid bass") }, block: null },
   { ...off, name: "Melody", source: { kind: "synth", patch: preset("Fifths lead") }, block: null, volume: -6 },
@@ -59,7 +62,7 @@ function load(): Saved {
     const s = JSON.parse(localStorage.getItem(STORE) ?? "null") as Partial<Saved> | null;
     if (s?.channels) return {
       ...structuredClone(DEFAULTS), ...s, channels: s.channels.map(c => ({ ...off, ...c })), // (saved before the sends: off)
-      sidechain: { ...SIDECHAIN_DEFAULTS, ...s.sidechain }, reverb: { ...REVERB_DEFAULTS, ...s.reverb }, space: { ...SPACE_DEFAULTS, ...s.space }, tuneBuses: s.tuneBuses ?? {},
+      sidechain: { ...SIDECHAIN_DEFAULTS, ...s.sidechain }, reverb: { ...REVERB_DEFAULTS, ...s.reverb }, space: { ...SPACE_DEFAULTS, ...s.space }, damage: { mask: crusherMask(s.damage) }, tuneBuses: s.tuneBuses ?? {},
     };
   } catch { /* none */ }
   return structuredClone(DEFAULTS);
@@ -95,7 +98,7 @@ function start(): Promise<Sequencer> {
     await Promise.all(tunes.map(async t => { mixes.set(t.folder, await readMix(t.folder)); }));
     const s = new Sequencer(ctx, kits, blocks);
     s.tempo = saved.tempo; s.setMaster(saved.master);
-    await s.start(); s.setSidechain(saved.sidechain); s.setReverb(saved.reverb); s.setSpace(spaceNow());
+    await s.start(); s.setSidechain(saved.sidechain); s.setReverb(saved.reverb); s.setDamage(saved.damage); s.setSpace(spaceNow());
     seq = s;
     loadProblems = [...kits.problems.map(p => `Drum kits: ${p}`), ...problems.map(p => `MIDI: ${p}`), ...found.problems.map(p => `Tunes: ${p}`)];
     await buildChannels();
@@ -393,6 +396,26 @@ function spaceStrip(): HTMLElement {
     pad, mix, onScreen);
   return box;
 }
+// ---- damage (rules/crusher.ts): the bitcrusher, after the master fader, before the space ----
+/** A tick box a bit, the sign and the highest first (the composer, 2026-12-06: "tick boxes for whether each of the 24 bits is
+ *  active"), eight to a row. */
+function damageStrip(): HTMLElement {
+  const box = el("section", { class: "strip bus" }), kept = el("span", { class: "val" }), grid = el("div", { class: "bits" });
+  const boxes: HTMLInputElement[] = [];
+  const show = () => { const m = saved.damage.mask; boxes.forEach((b, i) => { b.checked = (m & (1 << (23 - i))) !== 0; }); kept.textContent = `${bitsOn(m)} of ${CRUSHER.word} bits on`; };
+  const set = (mask: number) => { saved.damage = { mask: crusherMask({ mask }) }; seq!.setDamage(saved.damage); save(); show(); };
+  for (let bit = 23; bit >= 0; bit--) {
+    const b = el("input", { type: "checkbox", title: bit === 23 ? "Bit 23: the sign (off: the negative half turned up positive)" : `Bit ${bit}: ${bit === 22 ? "the highest (half scale)" : bit === 0 ? "the lowest" : `1/${2 ** (23 - bit)} of full scale`}` });
+    b.addEventListener("change", () => set(b.checked ? saved.damage.mask | (1 << bit) : saved.damage.mask & ~(1 << bit)));
+    const cell = el("label", {}, bit === 23 ? "±" : String(bit)); cell.prepend(b);
+    boxes.push(b); grid.append(cell);
+  }
+  const all = el("button", { type: "button" }, "All on"); all.addEventListener("click", () => set(CRUSHER.all));
+  show();
+  box.append(el("strong", {}, "Damage"), el("span", { class: "note" }, "A bitcrusher on the whole mix: each sample a 24-bit word, sign (±) and size, highest first. Untick a bit to take it out of every sample; never louder. High bits: the loud parts fall back. Low bits: coarser steps, grit. The sign: the negative half turned up."),
+    grid, kept, all);
+  return box;
+}
 function masterStrip(): HTMLElement {
   const box = el("section", { class: "strip master" });
   const meter = el("div", { class: "meter" }); meter.append(el("i")); meterEls.set("master", meter);
@@ -406,7 +429,7 @@ function render(): void {
   meterEls.clear(); nowEls.clear();
   const tune = playingTune() !== null;
   $("#addDrums").hidden = tune; $("#addSynth").hidden = tune; // (a tune's channels are its parts)
-  $("#strips").replaceChildren(...seq.channels.map(strip), reverbStrip(), sidechainStrip(), masterStrip(), spaceStrip());
+  $("#strips").replaceChildren(...seq.channels.map(strip), reverbStrip(), sidechainStrip(), masterStrip(), damageStrip(), spaceStrip());
 }
 
 // ---- meters and the position ----

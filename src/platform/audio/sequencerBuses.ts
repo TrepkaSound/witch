@@ -6,6 +6,8 @@
 //   frequencies below 200Hz filtered off, and have some mild pitch modulation applied to the signal going into it."
 import { REVERB, SIDECHAIN } from "../../rules/mixer";
 import { hallImpulse } from "./hallImpulse";
+import { CRUSHER_OFF, crusherMask, type CrusherSettings } from "../../rules/crusher";
+import { CRUSHER_WORKLET } from "./crusherWorklet";
 import { SIDECHAIN_WORKLET } from "./sidechainWorklet";
 import { dbGain } from "./sequencerChannel";
 import { loadWorklet } from "./worklets";
@@ -102,5 +104,32 @@ export class ReverbBus {
     this.fader.gain.setTargetAtTime(dbGain(s.volume), t, 0.01);
     this.muter.gain.setTargetAtTime(audible ? 1 : 0, t, 0.01);
     this.setDecay(s.decay);
+  }
+}
+
+/** Damage (docs/notes/sequencer.md, Damage): the bitcrusher (rules/crusher.ts) on the whole mix, after the master fader and before
+ *  the space, so a damaged soundsystem's crunch is placed and carried as the music is. Straight through until its code is loaded,
+ *  and while every bit is on. */
+export class DamageBus {
+  readonly input: GainNode;
+  settings: CrusherSettings = { ...CRUSHER_OFF };
+  private node: AudioWorkletNode | null = null;
+
+  constructor(private ctx: BaseAudioContext, private out: AudioNode) {
+    this.input = ctx.createGain();
+    this.input.connect(out);
+  }
+
+  async start(): Promise<void> {
+    await loadWorklet(this.ctx, CRUSHER_WORKLET);
+    const node = new AudioWorkletNode(this.ctx, "witch-crusher", { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [2], channelCount: 2, channelCountMode: "explicit" });
+    this.input.disconnect(); this.input.connect(node); node.connect(this.out);
+    this.node = node;
+    this.set(this.settings);
+  }
+
+  set(s: CrusherSettings): void {
+    this.settings = { mask: crusherMask(s) };
+    this.node?.parameters.get("mask")!.setValueAtTime(this.settings.mask, this.ctx.currentTime);
   }
 }

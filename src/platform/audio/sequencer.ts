@@ -11,7 +11,8 @@ import { TunePlan, type PlayPart } from "../../rules/tunePlayer";
 import type { DrumKitSamples } from "./drumKits";
 import { Channel, dbGain, type ChannelSettings } from "./sequencerChannel";
 import { measurePanner, SPACE_DEFAULTS, SpaceStage, type SpaceSettings } from "./sequencerSpace";
-import { REVERB_DEFAULTS, ReverbBus, SIDECHAIN_DEFAULTS, SidechainBus, type ReverbSettings, type SidechainSettings } from "./sequencerBuses";
+import { DamageBus, REVERB_DEFAULTS, ReverbBus, SIDECHAIN_DEFAULTS, SidechainBus, type ReverbSettings, type SidechainSettings } from "./sequencerBuses";
+import type { CrusherSettings } from "../../rules/crusher";
 
 /** How far ahead notes are scheduled (seconds), and how often (ms). */
 const AHEAD = 0.12, EVERY = 25;
@@ -24,7 +25,9 @@ export class Sequencer {
   readonly reverb: ReverbBus;
   sidechainSettings: SidechainSettings = { ...SIDECHAIN_DEFAULTS };
   reverbSettings: ReverbSettings = { ...REVERB_DEFAULTS };
-  /** where the music is heard from: distance and binaural direction, after the master fader */
+  /** damage: the bitcrusher, after the master fader */
+  readonly damage: DamageBus;
+  /** where the music is heard from: distance and binaural direction, after the damage */
   readonly space: SpaceStage;
   spaceSettings: SpaceSettings = { ...SPACE_DEFAULTS };
   /** beats a minute */
@@ -39,17 +42,20 @@ export class Sequencer {
   constructor(readonly ctx: BaseAudioContext, private kits: DrumKitSamples, public blocks: Map<string, MidiBlock>, destination: AudioNode = ctx.destination) {
     this.master = ctx.createGain(); this.masterMeter = ctx.createAnalyser(); this.masterMeter.fftSize = 1024;
     this.space = new SpaceStage(ctx);
-    this.master.connect(this.space.input); this.space.output.connect(this.masterMeter); this.masterMeter.connect(destination);
+    this.damage = new DamageBus(ctx, this.space.input);
+    this.master.connect(this.damage.input); this.space.output.connect(this.masterMeter); this.masterMeter.connect(destination);
     this.sidechain = new SidechainBus(ctx, this.master);
     this.reverb = new ReverbBus(ctx, this.sidechain.input);
   }
 
   /** The buses made ready (the compressor's code loaded) and set. */
   async start(): Promise<void> {
-    const [, panner] = await Promise.all([this.sidechain.start(), measurePanner(this.ctx.sampleRate)]);
+    const [, panner] = await Promise.all([this.sidechain.start(), measurePanner(this.ctx.sampleRate), this.damage.start()]);
     this.space.calibrate(panner);
     this.setSidechain(this.sidechainSettings); this.setReverb(this.reverbSettings);
   }
+
+  setDamage(s: CrusherSettings): void { this.damage.set(s); }
 
   setSpace(s: SpaceSettings): void { this.spaceSettings = s; this.space.set(s); }
 

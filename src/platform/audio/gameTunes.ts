@@ -21,6 +21,8 @@ export interface TuneFrame {
   intensity: number; section: string;
   /** where it's heard from; null: no soundsystem playing (faded out, kept in time) */
   space: { distance: number; direction: number; binaural: number } | null;
+  /** the bitcrusher's bits on: the soundsystem's damage (rules/gameTunes.ts damageMask) */
+  mask: number;
   /** the music's volume (the pause page's slider times the potions' gate) */
   volume: number;
   /** how early the notes are sent (s): the context's output latency, so they're heard on the beat shown */
@@ -82,6 +84,7 @@ export class GameTunes {
       if (this.drifted) { this.start += Math.round(ahead - this.start - s.beatAt()); this.drifted = false; }
       s.follow(ahead - this.start, f.bpm);
     }
+    if (f.mask !== s.damage.settings.mask) s.setDamage({ mask: f.mask });
     if (f.room !== this.room) {
       // (an even sweep in pitch, from wherever it's got to, done in wallSweep)
       const fq = this.wall.frequency, from = Math.max(TUNE_ROOMS.wallCutoff, Math.min(OPEN, fq.value));

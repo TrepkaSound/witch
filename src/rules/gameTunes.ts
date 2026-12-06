@@ -3,6 +3,7 @@
 // this music engine as it stands into my local copy of the game so we can develop how it will respond to gameplay". A first
 // guess at the mapping, to be developed by ear (the in-game panel shows it and overrides it). Plain rules.
 import { cameraPose } from "./camera";
+import { CRUSHER } from "./crusher";
 import type { Game } from "./game";
 import type { MusicCue } from "./musicPlan";
 import { speakersOn } from "./party";
@@ -30,12 +31,19 @@ export function tuneRoom(g: Game): "treehouse" | "elder" | null {
 }
 
 /** The nearest playing soundsystem to `at`: the home ring (its dancefloor's centre) once a speaker's on, or a woken area's once
- *  it has risen (as rules/music.ts musicMix finds them); null if none plays. */
-export function tuneSource(g: Game, at: { x: number; z: number }): { x: number; z: number; distance: number } | null {
-  const time = g.clock.time, d = g.map.dancefloor, sources: { x: number; z: number }[] = [];
-  if (speakersOn(g.party, g.map, time, d.speakers.length) > 0 && g.speakers.some(s => s !== "destroyed")) sources.push({ x: d.x, z: d.z });
-  for (const a of g.party.areas.values()) if (a.soundsystem && time >= a.at + g.tuning.party.transition) sources.push({ x: a.soundsystem.x, z: a.soundsystem.z });
-  let best: { x: number; z: number; distance: number } | null = null;
+ *  it has risen (as rules/music.ts musicMix finds them); null if none plays. Its damage (0-1) as musicMix counts it: home's, its
+ *  speakers damaged (a half each) or destroyed (a whole) of the 12; an area's, the health its siege has taken. */
+export function tuneSource(g: Game, at: { x: number; z: number }): { x: number; z: number; distance: number; damage: number } | null {
+  const time = g.clock.time, d = g.map.dancefloor, sources: { x: number; z: number; damage: number }[] = [];
+  if (speakersOn(g.party, g.map, time, d.speakers.length) > 0 && g.speakers.some(s => s !== "destroyed")) {
+    let dmg = 0; for (const s of g.speakers) dmg += s === "damaged" ? 0.5 : s === "destroyed" ? 1 : 0;
+    sources.push({ x: d.x, z: d.z, damage: dmg / Math.max(1, g.speakers.length) });
+  }
+  for (const [key, a] of g.party.areas) if (a.soundsystem && time >= a.at + g.tuning.party.transition) {
+    const h = g.combat?.sounds.get(key);
+    sources.push({ x: a.soundsystem.x, z: a.soundsystem.z, damage: h && h.max > 0 ? Math.min(1, Math.max(0, 1 - h.hp / h.max)) : 0 });
+  }
+  let best: { x: number; z: number; distance: number; damage: number } | null = null;
   for (const s of sources) { const distance = Math.hypot(s.x - at.x, s.z - at.z); if (!best || distance < best.distance) best = { ...s, distance }; }
   return best;
 }
@@ -67,6 +75,20 @@ export function tuneSpace(at: { x: number; z: number }, source: { x: number; z: 
   const dx = source.x - at.x, dz = source.z - at.z;
   return { distance: Math.hypot(dx, dz), direction: Math.hypot(dx, dz) > 1e-6 ? (Math.atan2(dx, -dz) * 180) / Math.PI : 0, binaural: onScreen ? 0 : 1 };
 }
+
+/** A soundsystem's damage heard as the bitcrusher's bits off (rules/crusher.ts; the composer, 2026-12-06: "when a soundsystem
+ *  sustains any damage, we remove bit 17. As it sustains more damage we remove 18, 19 and then 20 for the most damage"): bit 17 off
+ *  at any damage, 18 too from `from[1]`, 19 from `from[2]`, 20 from `from[3]` (quarters: a first guess at "more"). */
+export const DAMAGE_BITS = { bits: [17, 18, 19, 20], from: [0, 0.25, 0.5, 0.75] } as const;
+
+/** The bits taken off for a damage (0-1), lowest first. */
+export function damageBits(damage: number): number[] {
+  if (!(damage > 0)) return [];
+  return DAMAGE_BITS.bits.filter((_, i) => damage >= DAMAGE_BITS.from[i]);
+}
+
+/** The bitcrusher's mask for a damage: every bit on but damageBits'. */
+export const damageMask = (damage: number) => damageBits(damage).reduce((m, b) => m & ~(1 << b), CRUSHER.all as number);
 
 /** The song's beat for the game's: the song's bar 1 on the bar line (`barBeats` beats) the music started from. */
 export const songStart = (gameBeat: number, barBeats: number) => Math.floor(gameBeat / barBeats) * barBeats;
