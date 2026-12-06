@@ -1,7 +1,7 @@
 // The composer's tunes playing in the game in place of its own music (docs/notes/sequencer.md, In the game; the link switch
 // ?tune or ?tune=<name>: app/sound.ts): the sequencer (platform/audio/sequencer.ts) with a tune from music/tunes/ and its saved
 // mix, kept on the game's beat, its intensity, section and space set each frame from the game (rules/gameTunes.ts).
-import { songStart } from "../../rules/gameTunes";
+import { songStart, TUNE_ROOMS } from "../../rules/gameTunes";
 import { DrumKitSamples } from "./drumKits";
 import { Sequencer } from "./sequencer";
 import { addTune } from "./tuneChannels";
@@ -10,8 +10,13 @@ import { loadTunes, sectionNames, tuneChannels, type Tune } from "./tunes";
 
 /** What the game asks of the music in a frame. */
 export interface TuneFrame {
-  /** the game's beat now, its tempo (as heard: slowed with the world), and whether the game is running */
+  /** the game's beat now, its tempo (the world's full speed's), and whether the game is running */
   beat: number; bpm: number; running: boolean;
+  /** the world slowed (the treehouse, an elder's circle): the song keeps its own time at `bpm`, not the game's beat, and joins it
+   *  again, to the nearest beat, once the world's back to speed (the composer, 2026-12-06: "the tempo should not change") */
+  free: boolean;
+  /** where she hears it from inside (rules/gameTunes.ts tuneRoom) */
+  room: "treehouse" | "elder" | null;
   intensity: number; section: string;
   /** where it's heard from; null: no soundsystem playing (faded out, kept in time) */
   space: { distance: number; direction: number; binaural: number } | null;
@@ -21,9 +26,17 @@ export interface TuneFrame {
   lead: number;
 }
 
+/** The wall filter open: above hearing. */
+const OPEN = 20000;
+
 export class GameTunes {
   /** the volume, the fade when no soundsystem plays, into the game's output */
   readonly output: GainNode;
+  /** the treehouse's wall: a low-pass on the whole mix, open (20 kHz) elsewhere */
+  readonly wall: BiquadFilterNode;
+  private room: TuneFrame["room"] = null;
+  /** the song left to keep its own time while the world was slowed */
+  private drifted = false;
   seq: Sequencer | null = null;
   tune: Tune | null = null;
   sections: string[] = [];
@@ -35,7 +48,8 @@ export class GameTunes {
 
   constructor(private ctx: AudioContext, destination: AudioNode, private wanted: string) {
     this.output = new GainNode(ctx, { gain: 0 });
-    this.output.connect(destination);
+    this.wall = new BiquadFilterNode(ctx, { type: "lowpass", frequency: OPEN, Q: 0.7 });
+    this.wall.connect(this.output); this.output.connect(destination);
   }
 
   /** The drum kits, the tunes and the wanted one's mix loaded, its channels made. */
@@ -45,7 +59,7 @@ export class GameTunes {
     const w = this.wanted.toLowerCase(), tune = found.tunes.find(t => t.folder.toLowerCase() === w) ?? found.tunes.find(t => t.folder.toLowerCase().startsWith(w)) ?? found.tunes[0];
     this.problems = [...kits.problems, ...found.problems];
     if (!tune) { this.problems.push("no tunes in music/tunes/"); return; }
-    const mix = await readMix(tune.folder), seq = new Sequencer(this.ctx, kits, new Map(), this.output);
+    const mix = await readMix(tune.folder), seq = new Sequencer(this.ctx, kits, new Map(), this.wall);
     await seq.start();
     if (mix) { seq.setMaster(mix.master); seq.setSidechain({ ...seq.sidechainSettings, ...mix.sidechain }); seq.setReverb({ ...seq.reverbSettings, ...mix.reverb }); }
     this.problems.push(...await addTune(seq, tune, tuneChannels(tune), part => mix?.parts[part]));
@@ -59,9 +73,19 @@ export class GameTunes {
     const t = this.ctx.currentTime, barBeats = plan.barBeats;
     plan.intensity = f.intensity; plan.wantSection = f.section;
     const ahead = f.beat + (f.lead * f.bpm) / 60; // (the beat to be heard now is sent this much early)
-    if (f.running && !s.playing) { this.start = songStart(f.beat, barBeats); s.playFrom(Math.max(0, ahead - this.start)); }
+    if (f.running && !s.playing) { this.start = songStart(f.beat, barBeats); s.playFrom(Math.max(0, ahead - this.start)); this.drifted = false; }
     else if (!f.running && s.playing) s.stop();
-    else if (s.playing) s.follow(ahead - this.start, f.bpm);
+    else if (s.playing && f.free) { if (Math.abs(s.tempo - f.bpm) > 0.01) s.setTempo(f.bpm); this.drifted = true; }
+    else if (s.playing) {
+      // (back from its own time: the song where it got to, the game's beat taken as it is, a whole number of beats moved)
+      if (this.drifted) { this.start += Math.round(ahead - this.start - s.beatAt()); this.drifted = false; }
+      s.follow(ahead - this.start, f.bpm);
+    }
+    if (f.room !== this.room) {
+      this.wall.frequency.setTargetAtTime(f.room === "treehouse" ? TUNE_ROOMS.wallCutoff : OPEN, t, TUNE_ROOMS.ease);
+      s.space.reverbOnly(f.room === "elder", TUNE_ROOMS.ease);
+      this.room = f.room;
+    }
     const heard = f.space ? f.volume : 0;
     if (heard !== this.heard) { this.output.gain.setTargetAtTime(heard, t, f.space ? 0.05 : 0.5); this.heard = heard; }
     // (the space re-set only when it has moved enough to hear: fitting the air's shelves is a little work)

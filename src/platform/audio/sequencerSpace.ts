@@ -35,6 +35,10 @@ export class SpaceStage {
   private air: AudioNode;
   private verbSend: GainNode;
   private verbOn = false;
+  /** the music after the air, before the reverb joins it: turned down to hear the reverb alone */
+  private direct: GainNode;
+  private onlyReverb = false;
+  private last: SpaceSettings = SPACE_DEFAULTS;
 
   constructor(private ctx: BaseAudioContext) {
     this.input = ctx.createGain(); this.output = ctx.createGain(); this.level = ctx.createGain();
@@ -46,7 +50,8 @@ export class SpaceStage {
     this.delay = new DelayNode(ctx, { maxDelayTime: 0.1, delayTime: 0 });
     // (the music after the air, with the reverb added: what both the dry path and the panner take)
     const placed = ctx.createGain();
-    last.connect(placed); placed.connect(this.delay); this.delay.connect(this.dry); this.dry.connect(this.output);
+    this.direct = ctx.createGain();
+    last.connect(this.direct); this.direct.connect(placed); placed.connect(this.delay); this.delay.connect(this.dry); this.dry.connect(this.output);
     this.air = last;
     // (the reverb: a darker, shorter cousin of the hall's impulse, a different seed so it doesn't match the hall's)
     this.verbSend = new GainNode(ctx, { gain: 0 });
@@ -72,13 +77,24 @@ export class SpaceStage {
     m.eq.forEach((b, i) => { this.eq[i].gain.value = b.gain; });
   }
 
+  /** Only the distance reverb heard, the music's direct sound faded out over `ease` (a time constant, s), or back (the game's
+   *  sleeping elders: docs/notes/sequencer.md, In the game). The reverb kept at least at its level at twice the reference
+   *  distance, so there's always some to hear. */
+  reverbOnly(on: boolean, ease: number): void {
+    if (on === this.onlyReverb) return;
+    this.onlyReverb = on;
+    this.direct.gain.setTargetAtTime(on ? 0 : 1, this.ctx.currentTime, ease);
+    this.set(this.last, ease);
+  }
+
   set(s: SpaceSettings, k = K): void {
+    this.last = s;
     const t = this.ctx.currentTime, d = Math.min(SPACE.maxDistance, Math.max(SPACE.minDistance, s.distance));
     this.level.gain.setTargetAtTime(Math.pow(10, distanceDb(d) / 20), t, k);
     // (air counted from the reference distance on, as the level is: at 10 m the music sounds exactly as mixed)
     // (exaggerated: the air of SPACE.airScale times the distance)
     airShelves((d - SPACE.refDistance) * SPACE.airScale, this.ctx.sampleRate).forEach((sh, i) => this.shelves[i].gain.setTargetAtTime(sh.gain, t, k));
-    const verb = reverbGain(d);
+    const verb = this.onlyReverb ? Math.max(reverbGain(d), reverbGain(2 * SPACE.refDistance)) : reverbGain(d);
     this.verbSend.gain.setTargetAtTime(verb, t, k);
     if (verb > 0 && !this.verbOn) { this.air.connect(this.verbSend); this.verbOn = true; }
     else if (verb <= 0 && this.verbOn) { this.verbOn = false; setTimeout(() => { if (!this.verbOn) this.air.disconnect(this.verbSend); }, 300); }

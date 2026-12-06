@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { newGame } from "./game";
-import { GAME_TUNES, songStart, tuneIntensity, tuneOnScreen, tuneSection, tuneSource, tuneSpace } from "./gameTunes";
+import { GAME_TUNES, songStart, tuneIntensity, tuneOnScreen, tuneRoom, tuneSection, tuneSource, tuneSpace } from "./gameTunes";
+import { calm, legendRings } from "./slowTime";
 import type { MusicCue } from "./musicPlan";
 import { TUNING } from "./tuning";
 
@@ -45,5 +46,19 @@ describe("the composer's tunes in the game", () => {
     expect(tuneOnScreen(g, g.witch.x, g.witch.z, 16 / 9)).toBe(true);
     expect(tuneOnScreen(g, g.witch.x + 500, g.witch.z, 16 / 9)).toBe(false);
     expect(tuneOnScreen(g, g.witch.x, g.witch.z - 500, 16 / 9)).toBe(false);
+  });
+
+  it("hears it through the treehouse's wall on its deck, and only the reverb on foot in a sleeping elder's circle", () => {
+    const g = newGame(5, TUNING);
+    g.witch = { ...g.witch, mode: "ground", perch: true };
+    expect(tuneRoom(g)).toBe("treehouse");
+    const ring = legendRings(g).find(r => calm(g.creatures[r.id]));
+    expect(ring).toBeTruthy();
+    g.witch = { ...g.witch, perch: false, seated: false, x: ring!.x, z: ring!.z };
+    expect(tuneRoom(g)).toBe("elder");
+    g.witch = { ...g.witch, mode: "treetop" };
+    expect(tuneRoom(g)).toBeNull();
+    g.witch = { ...g.witch, mode: "ground", x: ring!.x + ring!.r + 5 };
+    expect(tuneRoom(g)).toBeNull();
   });
 });

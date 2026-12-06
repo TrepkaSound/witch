@@ -6,11 +6,26 @@ import { cameraPose } from "./camera";
 import type { Game } from "./game";
 import type { MusicCue } from "./musicPlan";
 import { speakersOn } from "./party";
+import { calmRingAt } from "./slowTime";
 
 /** The first mapping's weights: intensity's floor and how much each wave adds (up to `waveTop`), and what a siege nearby, an
  *  angry legend nearby, a woken area's party nearby and her being knocked out add (or take); how far past a section's line
  *  intensity must go before the section changes (so it doesn't flap). */
 export const GAME_TUNES = { base: 0.2, perWave: 0.08, waveTop: 0.7, siege: 0.45, legend: 0.35, party: 0.1, knockedOut: -0.3, sectionSlack: 0.06 } as const;
+
+/** Where she hears the music from inside (the composer, 2026-12-06): the treehouse "a LPF on the whole music mix as though we are
+ *  hearing it through a wall" (its cutoff, Hz); a sleeping elder's circle "we only hear the 'distance' reverb"; each eased in and
+ *  out over `ease` seconds (a time constant). */
+export const TUNE_ROOMS = { wallCutoff: 400, ease: 0.3 } as const;
+
+/** Where she is that changes how the music's heard: on the treehouse deck, in a sleeping (or restless) legend's circle on foot, or
+ *  neither (null). The same places the world slows (rules/slowTime.ts slowTarget), whether or not it does. */
+export function tuneRoom(g: Game): "treehouse" | "elder" | null {
+  const w = g.witch;
+  if (w.mode !== "ground") return null;
+  if (w.perch) return "treehouse";
+  return !w.seated && calmRingAt(g, w.x, w.z) ? "elder" : null;
+}
 
 /** The nearest playing soundsystem to `at`: the home ring (its dancefloor's centre) once a speaker's on, or a woken area's once
  *  it has risen (as rules/music.ts musicMix finds them); null if none plays. */

@@ -3,8 +3,8 @@
 // section from the game (rules/gameTunes.ts; the panel's overrides over them), the space it's heard in (the binaural panner fading
 // in over a second when it goes off screen), on the game's beat (app/sound.ts calls it).
 import { beatAt, bpmAt } from "../rules/beat";
-import type { Game } from "../rules/game";
-import { tuneIntensity, tuneOnScreen, tuneSection, tuneSource, tuneSpace } from "../rules/gameTunes";
+import { STEP, type Game } from "../rules/game";
+import { tuneIntensity, tuneOnScreen, tuneRoom, tuneSection, tuneSource, tuneSpace } from "../rules/gameTunes";
 import type { MusicCue } from "../rules/musicPlan";
 import { GameTunes } from "../platform/audio/gameTunes";
 import { logCaughtError } from "../platform/caughtError";
@@ -44,8 +44,10 @@ export class TunesInGame {
     const aspect = typeof innerWidth === "number" && innerHeight > 0 ? innerWidth / innerHeight : 16 / 9;
     const sp = src ? tuneSpace(game.witch, src, tuneOnScreen(game, src.x, src.z, aspect)) : null;
     if (sp) this.binaural += Math.max(-dt / BINAURAL_FADE, Math.min(dt / BINAURAL_FADE, sp.binaural - this.binaural));
-    const time = game.clock.time, bpm = bpmAt(game.beat, time) * (game.timeScale ?? 1);
-    p.update({ beat: beatAt(game.beat, time), bpm, running, intensity, section: this.section, space: sp && { ...sp, binaural: this.binaural }, volume, lead });
+    // (the tempo the world's full speed's: slowed, in the treehouse or an elder's circle, the song keeps it on its own clock)
+    // (the world's time as drawn, between its fixed steps (app/hooks.ts), so the beat followed doesn't jitter by a step)
+    const time = Math.max(0, game.clock.time - (1 - (game.alpha ?? 1)) * STEP * (game.timeScale ?? 1)), bpm = bpmAt(game.beat, time), free = (game.timeScale ?? 1) < 1, room = tuneRoom(game);
+    p.update({ beat: beatAt(game.beat, time), bpm, running, free, room, intensity, section: this.section, space: sp && { ...sp, binaural: this.binaural }, volume, lead });
     if (!this.panel) return;
     const n = p.now(), dir = sp ? (Math.abs(sp.direction) < 1 ? "ahead" : Math.abs(sp.direction) > 179 ? "behind" : `${Math.round(Math.abs(sp.direction))}° ${sp.direction < 0 ? "left" : "right"}`) : "";
     this.panel.show(auto, [
@@ -54,7 +56,8 @@ export class TunesInGame {
       `  waves ${cue.waves.length} · siege ${(cue.siege ?? 0).toFixed(2)} · legend ${(cue.legend ?? 0).toFixed(2)}`,
       `  party ${(cue.party ?? 0).toFixed(2)}${cue.knockedOut ? " · knocked out" : ""}`,
       sp ? `soundsystem ${Math.round(sp.distance)} m ${dir} · ${sp.binaural ? "off" : "on"} screen` : "no soundsystem playing: silent",
-      `binaural ${Math.round(this.binaural * 100)}% · ${Math.round(bpm)} bpm`,
+      `binaural ${Math.round(this.binaural * 100)}% · ${Math.round(bpm)} bpm${free ? " (own time: the world slowed)" : ""}`,
+      ...(room ? [room === "treehouse" ? "in the treehouse: through a wall" : "in an elder's circle: reverb only"] : []),
       ...(n?.parts.map(x => `  ${x.part.padEnd(8)} ${!x.of ? "–" : x.v < 0 ? "resting" : `${x.v + 1} of ${x.of}`}`) ?? []),
     ]);
   }
