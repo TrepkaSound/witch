@@ -29,7 +29,7 @@ describe("choosing variations", () => {
     expect(plan.variationAt(0, 4)).toBe(plan.variationAt(0, 0));
   });
 
-  it("lets parts drop out, fewer at low intensity, never all of them", () => {
+  it("lets parts drop out, fewer at low intensity, at least two of them (one more layer, Nick 2026-12-06)", () => {
     const playing = (intensity: number) => {
       const plan = new TunePlan([part(3), part(3), part(3), part(3), part(3)], 4, seeded(5)); plan.intensity = intensity;
       const counts: number[] = [];
@@ -37,10 +37,26 @@ describe("choosing variations", () => {
       return counts;
     };
     const calm = playing(0), mid = playing(0.5), busy = playing(1), avg = (c: number[]) => c.reduce((a, b) => a + b, 0) / c.length;
-    for (const c of [calm, mid, busy]) expect(Math.min(...c)).toBeGreaterThanOrEqual(1);
+    for (const c of [calm, mid, busy]) expect(Math.min(...c)).toBeGreaterThanOrEqual(2);
     expect(avg(calm)).toBeLessThan(avg(mid)); expect(avg(mid)).toBeLessThan(avg(busy));
-    expect(mid.filter(n => n === 1).length).toBeGreaterThan(0); // (one alone, now and then)
-    expect(mid.filter(n => n === 5).length).toBeLessThan(mid.length / 4); // (all together, not often)
+    expect(calm.filter(n => n === 2).length).toBeGreaterThan(0); // (two alone, now and then)
+    expect(mid.filter(n => n === 5).length).toBeLessThan(mid.length / 2); // (all together, not most of the time)
+  });
+
+  it("keeps the drums on at least 2 of any 3 choices in a row (24 bars), at any intensity", () => {
+    for (const intensity of [0, 0.5, 1]) for (const seed of [1, 2, 3]) {
+      const plan = new TunePlan([part(4, 4, false), part(2), part(5, 8), part(1), part(1)], 4, seeded(seed)); plan.intensity = intensity;
+      const on = Array.from({ length: 300 }, (_, i) => plan.variationAt(0, i * 8) >= 0);
+      for (let i = 0; i + 3 <= on.length; i++) expect(on.slice(i, i + 3).filter(Boolean).length).toBeGreaterThanOrEqual(2);
+    }
+  });
+
+  it("plays about one layer more than the intensity draws (Nick, 2026-12-06)", () => {
+    const parts = [part(3), part(3), part(3), part(3), part(3), part(3), part(3)];
+    const plan = new TunePlan(parts, 4, seeded(9)); plan.intensity = 0.3;
+    let layers = 0; for (let bar = 0; bar < 4000; bar += 8) layers += parts.filter((_, p) => plan.variationAt(p, bar) >= 0).length;
+    // drawn alone: 1 + 6 parts at 0.2 + 0.7 * 0.3 = 0.41 each, about 3.5
+    expect(layers / 500).toBeGreaterThan(4.2); expect(layers / 500).toBeLessThan(4.8);
   });
 
   it("changes something at every 8-bar line", () => {

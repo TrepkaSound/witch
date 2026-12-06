@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { newGame } from "./game";
-import { damageBits, damageMask, GAME_TUNES, songStart, tuneIntensity, tuneOnScreen, tuneRoom, tuneSection, tuneSource, tuneSpace } from "./gameTunes";
+import { damageBits, damageMask, GAME_TUNES, pointAlong, tuneFuse, songStart, tuneIntensity, tuneOnScreen, tuneRoom, tuneSection, tuneSource, tuneSpace } from "./gameTunes";
 import { calm, legendRings } from "./slowTime";
 import type { MusicCue } from "./musicPlan";
+import { bootPath } from "./bootRing";
+import { waveCountdown } from "./party";
 import { TUNING } from "./tuning";
 
 const cue = (c: Partial<MusicCue>): MusicCue => ({ waves: [], nextAt: Infinity, bootUntil: 0, knockedOut: false, siege: 0, ...c });
@@ -16,14 +18,24 @@ describe("the composer's tunes in the game", () => {
     expect(tuneIntensity(cue({ knockedOut: true }))).toBe(0);
   });
 
-  it("picks a section by intensity, keeping the one playing near its edge", () => {
-    const s = ["a", "b", "c"];
-    expect(tuneSection(0.1, s, null)).toBe("a");
-    expect(tuneSection(0.5, s, null)).toBe("b");
-    expect(tuneSection(0.95, s, null)).toBe("c");
-    expect(tuneSection(0.36, s, "a")).toBe("a"); // (just past a's edge at 1/3: kept)
-    expect(tuneSection(0.45, s, "a")).toBe("b");
-    expect(tuneSection(0.5, [], null)).toBe("");
+  it("plays b for the first half of each wave, a for the second, through the boot and before the decks", () => {
+    const g = newGame(5, TUNING), ab = ["b", "A"];
+    g.party.spellAt = null;
+    expect(tuneSection(g, ab)).toBe("A");
+    g.party.spellAt = 0; g.party.bootFrom = g.clock.time; g.party.bootUntil = g.clock.time + 30; // (booting)
+    expect(tuneSection(g, ab)).toBe("A");
+    g.party.bootFrom = -1e4; g.party.bootUntil = -1; // (the boot long done: the fuse on its way to a stone)
+    const leg = () => waveCountdown(g.party, g.map, g.clock.time).gone;
+    const t0 = g.clock.time;
+    let early = false, late = false;
+    for (let dt = 0; dt < 2000 && !(early && late); dt += 0.5) {
+      g.clock.time = t0 + dt; const gone = leg();
+      if (gone > 0.05 && gone < 0.45) { expect(tuneSection(g, ab)).toBe("b"); early = true; }
+      if (gone > 0.55 && gone < 0.95) { expect(tuneSection(g, ab)).toBe("A"); late = true; }
+    }
+    expect(early && late).toBe(true);
+    expect(tuneSection(g, ["a"])).toBe("a");
+    expect(tuneSection(g, [])).toBe("");
   });
 
   it("hears the source's distance and direction, 0 up the screen (north, -z) and 90 to the right", () => {
@@ -80,5 +92,28 @@ describe("the composer's tunes in the game", () => {
     expect(src()!.damage).toBe(0);
     g.speakers[0] = "damaged"; g.speakers[1] = "destroyed";
     expect(src()!.damage).toBeCloseTo(1.5 / g.speakers.length);
+  });
+
+  it("finds a point along a path by its length", () => {
+    const path: [number, number][] = [[0, 0], [10, 0], [10, 10]];
+    expect(pointAlong(path, 5)).toEqual({ x: 5, z: 0 });
+    expect(pointAlong(path, 15)).toEqual({ x: 10, z: 5 });
+    expect(pointAlong(path, -3)).toEqual({ x: 0, z: 0 });
+    expect(pointAlong(path, 99)).toEqual({ x: 10, z: 10 });
+  });
+
+  it("hears the fuse from the decks till the first speaker: at the treehouse, then down its path", () => {
+    const g = newGame(5, TUNING), path = bootPath(g.map).path;
+    g.party.spellAt = null;
+    expect(tuneFuse(g)).toBeNull();
+    g.party.spellAt = g.clock.time; g.party.bootFrom = undefined; // (cast, still at her decks)
+    expect(tuneFuse(g)).toEqual({ x: path[0][0], z: path[0][1] });
+    g.party.bootFrom = g.clock.time - 1; // (left the decks a second ago: on its way)
+    const f = tuneFuse(g)!;
+    expect(Math.hypot(f.x - path[0][0], f.z - path[0][1])).toBeGreaterThan(0);
+    expect(tuneSource(g, f)).toBeNull();
+    g.party.bootFrom = g.clock.time - 1e4; // (long since: every speaker on, normal rules)
+    expect(tuneFuse(g)).toBeNull();
+    expect(tuneSource(g, f)).not.toBeNull();
   });
 });

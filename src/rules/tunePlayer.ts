@@ -35,8 +35,10 @@ export interface PlayPart { pitched: boolean; everywhere: PartFile | null; secti
  *  pulled back, the lines where something must have changed, the lines where a section or key asked for comes in, and how often
  *  a part chooses (bars, at the least). Who plays: each part past the first is on with a chance of `onCalm` at intensity 0
  *  rising to `onBusy` at 1 (with five parts at 0.5, all five about one time in eleven, one alone about one in twenty-five; at 0,
- *  one alone two times in five); a part playing counts `stay` more in the draw of which. */
-export const TUNE = { spread: 0.2, pull: 0.5, changeEvery: 8, switchEvery: 4, chooseEvery: 8, onCalm: 0.2, onBusy: 0.9, stay: 0.5 } as const;
+ *  one alone two times in five), plus `extra` (Nick, 2026-12-06: "on average one more layer playing at any given time"); a
+ *  part playing counts `stay` more in the draw of which. Drums (parts not `pitched`) rest in at most one of any `drumsWindow`
+ *  choices in a row (Nick, 2026-12-06: "they should be playing no less than 2/3 of the time"). */
+export const TUNE = { spread: 0.2, pull: 0.5, changeEvery: 8, switchEvery: 4, chooseEvery: 8, onCalm: 0.2, onBusy: 0.9, stay: 0.5, extra: 1, drumsWindow: 3 } as const;
 
 /** How often a file chooses (bars): every 8, or each of its variations if they're longer (a whole number of them). */
 export const chooseEvery = (f: PartFile) => Math.ceil(TUNE.chooseEvery / f.barsPer) * f.barsPer;
@@ -72,6 +74,8 @@ export class TunePlan {
   private bars: BarPick[][];
   private current: number[];
   private counts: number[];
+  /** each part's last choices (true: it rested), for the drums' rule */
+  private rests: boolean[][];
   private shifts: number[] = []; private modes: (Mode | null)[] = []; private sectionsAt: string[] = [];
   private shift = 0; private mode: Mode | null = null; private section = ""; private sectionStart = 0;
   private decided = 0;
@@ -81,6 +85,7 @@ export class TunePlan {
     this.bars = parts.map(() => []);
     this.current = parts.map(() => -1);
     this.counts = parts.map(() => 0);
+    this.rests = parts.map(() => []);
   }
 
   /** The variation part `p` plays in the bar `bar` (from 0); -1 while it rests. */
@@ -135,6 +140,7 @@ export class TunePlan {
       const v = on.has(i) ? this.pick(i, f) : -1;
       if (v !== this.current[i]) changed = true;
       this.current[i] = v; this.counts[i] = f.variations.length; this.bars[i][bar] = { file: f, v, start: bar };
+      this.rests[i] = [...this.rests[i], v < 0].slice(-TUNE.drumsWindow);
     });
     if (changed) this.lastChange = bar;
     // the 8-bar rule: nothing changed since the last line? one of the parts choosing here changes
@@ -147,16 +153,21 @@ export class TunePlan {
     }
   }
 
-  /** Which of the parts choosing now play: as many as the intensity draws (of those with a file here), less those that aren't
-   *  choosing and play on (at least one in all), the ones playing now likelier to stay. */
+  /** Which of the parts choosing now play: as many as the intensity draws (of those with a file here) and `extra` more, less
+   *  those that aren't choosing and play on (at least one in all), the ones playing now likelier to stay. Drums that rested in
+   *  one of their last `drumsWindow - 1` choices play, so they're on in at least 2 of any 3 choices in a row. */
   private whoPlays(choosing: number[], files: (PartFile | null)[]): Set<number> {
     if (!choosing.length) return new Set();
     const chance = TUNE.onCalm + (TUNE.onBusy - TUNE.onCalm) * Math.min(1, Math.max(0, this.intensity));
     const here = files.filter(f => f).length;
-    let want = 1; for (let k = 1; k < here; k++) if (this.rand() < chance) want++;
+    let want = 1 + TUNE.extra; for (let k = 1; k < here; k++) if (this.rand() < chance) want++;
     const playingOn = files.filter((f, i) => f && !choosing.includes(i) && this.current[i] >= 0).length;
-    const count = Math.min(choosing.length, Math.max(playingOn ? 0 : 1, want - playingOn));
-    const order = choosing.map(i => ({ i, key: this.rand() + (this.current[i] >= 0 ? TUNE.stay : 0) })).sort((a, b) => b.key - a.key);
+    const must = (i: number) => !this.parts[i].pitched && this.rests[i].slice(1 - TUNE.drumsWindow).some(r => r);
+    const forced = choosing.filter(must).length;
+    const count = Math.max(forced, Math.min(choosing.length, Math.max(playingOn ? 0 : 1, Math.min(here, want) - playingOn)));
+    const order = choosing
+      .map(i => ({ i, key: this.rand() + (this.current[i] >= 0 ? TUNE.stay : 0) + (must(i) ? 2 : 0) }))
+      .sort((a, b) => b.key - a.key);
     return new Set(order.slice(0, count).map(o => o.i));
   }
 

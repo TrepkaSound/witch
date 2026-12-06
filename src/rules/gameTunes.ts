@@ -2,17 +2,17 @@
 // music comes from, how intense it is, which section, and the space it's heard in. The composer, 2026-12-05: "let's incorporate
 // this music engine as it stands into my local copy of the game so we can develop how it will respond to gameplay". A first
 // guess at the mapping, to be developed by ear (the in-game panel shows it and overrides it). Plain rules.
+import { bootPath, bootPulseAt } from "./bootRing";
 import { cameraPose } from "./camera";
 import { CRUSHER } from "./crusher";
 import type { Game } from "./game";
 import type { MusicCue } from "./musicPlan";
-import { speakersOn } from "./party";
+import { speakersOn, waveCountdown } from "./party";
 import { calmRingAt } from "./slowTime";
 
 /** The first mapping's weights: intensity's floor and how much each wave adds (up to `waveTop`), and what a siege nearby, an
- *  angry legend nearby, a woken area's party nearby and her being knocked out add (or take); how far past a section's line
- *  intensity must go before the section changes (so it doesn't flap). */
-export const GAME_TUNES = { base: 0.2, perWave: 0.08, waveTop: 0.7, siege: 0.45, legend: 0.35, party: 0.1, knockedOut: -0.3, sectionSlack: 0.06 } as const;
+ *  angry legend nearby, a woken area's party nearby and her being knocked out add (or take). */
+export const GAME_TUNES = { base: 0.2, perWave: 0.08, waveTop: 0.7, siege: 0.45, legend: 0.35, party: 0.1, knockedOut: -0.3 } as const;
 
 /** Where she hears the music from inside (the composer, 2026-12-06): the treehouse "a LPF on the whole music mix as though we are
  *  hearing it through a wall" (its cutoff, Hz), swept down evenly in pitch over the camera's ease into the house
@@ -57,16 +57,23 @@ export function tuneIntensity(cue: MusicCue): number {
   return Math.min(1, Math.max(0, x));
 }
 
-/** The section for an intensity: the tune's sections in name order, calm to busy, each an equal share of 0-1; the one playing
- *  kept until the intensity is `sectionSlack` past its edge. */
-export function tuneSection(intensity: number, sections: string[], playing: string | null): string {
-  const n = sections.length;
-  if (!n) return "";
-  const at = (i: number) => Math.min(n - 1, Math.max(0, Math.floor(i * n)));
-  const cur = playing === null ? -1 : sections.indexOf(playing);
-  if (cur < 0) return sections[at(intensity)];
-  const lo = cur / n - GAME_TUNES.sectionSlack, hi = (cur + 1) / n + GAME_TUNES.sectionSlack;
-  return intensity < lo || intensity > hi ? sections[at(intensity)] : playing!;
+/** The section for where the night is (the composer, 2026-12-06: "how about we have section b for the fist half of each wave"):
+ *  the tune's second section (b) while the fuse is in the first half of its way to the next stone, its first (a) for the second
+ *  half, through the boot, and while the waves are held or there's no spell yet; `half` the share counted as the first half. With
+ *  one section, that one. Sections by name, case aside (a before b). */
+export const WAVE_SECTION = { half: 0.5 } as const;
+export function tuneSection(g: Game, sections: string[]): string {
+  const s = [...sections].sort((x, y) => x.toLowerCase().localeCompare(y.toLowerCase()));
+  if (s.length < 2) return s[0] ?? "";
+  return waveHalf(g) ? s[1] : s[0];
+}
+
+/** Whether the fuse is in the first half of its way to the next stone (past the boot, the waves running). */
+export function waveHalf(g: Game): boolean {
+  const p = g.party, time = g.clock.time;
+  if (p.spellAt === null || p.bootFrom === undefined) return false;
+  const c = waveCountdown(p, g.map, time);
+  return !c.booting && Number.isFinite(c.left) && c.gone < WAVE_SECTION.half;
 }
 
 /** Where the music's heard from: its distance (m), its direction (degrees: 0 up the screen, the camera looking north, 90 right),
@@ -74,6 +81,38 @@ export function tuneSection(intensity: number, sections: string[], playing: stri
 export function tuneSpace(at: { x: number; z: number }, source: { x: number; z: number }, onScreen: boolean): { distance: number; direction: number; binaural: number } {
   const dx = source.x - at.x, dz = source.z - at.z;
   return { distance: Math.hypot(dx, dz), direction: Math.hypot(dx, dz) > 1e-6 ? (Math.atan2(dx, -dz) * 180) / Math.PI : 0, binaural: onScreen ? 0 : 1 };
+}
+
+/** The music before the first speaker (the composer, 2026-12-06: "The music should start as soon as the witch activates the dj
+ *  decks in the treehouse ... binaurally located to the fuse as it moves toward the dancefloor ... Normal audio rules then start
+ *  when the first speaker appears"; then, a narrow band-pass first tried: "I think the binaural effect alone does almost enough to
+ *  make the sound 'smaller'. Let's just treat the fuse sound source the same as an off-screen dancefloor but with an HPF at 150Hz
+ *  so there is the impact of the low-end appearing when the speakers appear"): the high-pass's cutoff (Hz) and where it rests when
+ *  open (below hearing), how many filters in a row (two: 24 dB an octave, so the low end is really gone), and how long it takes to
+ *  open or close (s: quick, so the low end lands, without a click). */
+export const TUNE_FUSE = { cutoff: 150, open: 10, stages: 2, sweep: 0.05 } as const;
+
+/** Where the fuse is (the boot's pulse: rules/bootRing.ts), from the party spell cast at her decks until the first speaker turns
+ *  on; null before the spell, or once a speaker's on. Before she leaves her decks it waits at the treehouse's front, where the
+ *  boot's path starts. In a game without the spell (?creator=0, the tools: `spellAt` undefined) from when the boot starts. */
+export function tuneFuse(g: Game): { x: number; z: number } | null {
+  const p = g.party, time = g.clock.time;
+  if (p.spellAt === null || (p.spellAt === undefined && p.bootFrom === undefined)) return null;
+  if (speakersOn(p, g.map, time, g.map.dancefloor.speakers.length) > 0) return null;
+  return pointAlong(bootPath(g.map).path, bootPulseAt(p, g.map, time));
+}
+
+/** The point `d` metres along a path (its start before it, its end past it). */
+export function pointAlong(path: [number, number][], d: number): { x: number; z: number } {
+  if (!path.length) return { x: 0, z: 0 };
+  let left = Math.max(0, d);
+  for (let i = 1; i < path.length; i++) {
+    const [ax, az] = path[i - 1], [bx, bz] = path[i], len = Math.hypot(bx - ax, bz - az);
+    if (left <= len) { const k = len > 0 ? left / len : 0; return { x: ax + (bx - ax) * k, z: az + (bz - az) * k }; }
+    left -= len;
+  }
+  const [x, z] = path[path.length - 1];
+  return { x, z };
 }
 
 /** A soundsystem's damage heard as the bitcrusher's bits off (rules/crusher.ts; the composer, 2026-12-06: "when a soundsystem

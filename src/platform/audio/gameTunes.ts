@@ -1,7 +1,7 @@
 // The composer's tunes playing in the game in place of its own music (docs/notes/sequencer.md, In the game; the link switch
 // ?tune or ?tune=<name>: app/sound.ts): the sequencer (platform/audio/sequencer.ts) with a tune from music/tunes/ and its saved
 // mix, kept on the game's beat, its intensity, section and space set each frame from the game (rules/gameTunes.ts).
-import { songStart, TUNE_ROOMS } from "../../rules/gameTunes";
+import { songStart, TUNE_FUSE, TUNE_ROOMS } from "../../rules/gameTunes";
 import { DrumKitSamples } from "./drumKits";
 import { Sequencer } from "./sequencer";
 import { addTune } from "./tuneChannels";
@@ -23,6 +23,9 @@ export interface TuneFrame {
   space: { distance: number; direction: number; binaural: number } | null;
   /** the bitcrusher's bits on: the soundsystem's damage (rules/gameTunes.ts damageMask) */
   mask: number;
+  /** heard from the fuse (rules/gameTunes.ts tuneFuse): from the decks to the first speaker, the music with its low end cut (the
+   *  song restarted from bar 1 on the game's next bar line as it begins) */
+  fuse: boolean;
   /** the music's volume (the pause page's slider times the potions' gate) */
   volume: number;
   /** how early the notes are sent (s): the context's output latency, so they're heard on the beat shown */
@@ -38,6 +41,11 @@ export class GameTunes {
   /** the treehouse's wall: a low-pass on the whole mix, open (20 kHz) elsewhere */
   readonly wall: BiquadFilterNode;
   private room: TuneFrame["room"] = null;
+  /** the fuse's high-pass (rules/gameTunes.ts TUNE_FUSE), always in the chain: open (below hearing) but for the fuse */
+  private lowCut: BiquadFilterNode[] = [];
+  private fuse = false;
+  /** the fuse has begun (the song restarted for it) */
+  private fuseBegun = false;
   /** the song left to keep its own time while the world was slowed */
   private drifted = false;
   seq: Sequencer | null = null;
@@ -52,7 +60,9 @@ export class GameTunes {
   constructor(private ctx: AudioContext, destination: AudioNode, private wanted: string) {
     this.output = new GainNode(ctx, { gain: 0 });
     this.wall = new BiquadFilterNode(ctx, { type: "lowpass", frequency: OPEN, Q: 0.7 });
-    this.wall.connect(this.output); this.output.connect(destination);
+    let last: AudioNode = this.wall;
+    for (let i = 0; i < TUNE_FUSE.stages; i++) { const f = new BiquadFilterNode(ctx, { type: "highpass", frequency: TUNE_FUSE.open, Q: Math.SQRT1_2 }); last.connect(f); last = f; this.lowCut.push(f); }
+    last.connect(this.output); this.output.connect(destination);
   }
 
   /** The drum kits, the tunes and the wanted one's mix loaded, its channels made. */
@@ -79,10 +89,24 @@ export class GameTunes {
     if (f.running && !s.playing) { this.start = songStart(f.beat, barBeats); s.playFrom(Math.max(0, ahead - this.start)); this.drifted = false; }
     else if (!f.running && s.playing) s.stop();
     else if (s.playing && f.free) { if (Math.abs(s.tempo - f.bpm) > 0.01) s.setTempo(f.bpm); this.drifted = true; }
+    else if (s.playing && ahead < this.start) { /* (waiting for the downbeat the fuse's song starts on) */ }
     else if (s.playing) {
       // (back from its own time: the song where it got to, the game's beat taken as it is, a whole number of beats moved)
       if (this.drifted) { this.start += Math.round(ahead - this.start - s.beatAt()); this.drifted = false; }
       s.follow(ahead - this.start, f.bpm);
+    }
+    if (f.fuse && !this.fuseBegun && f.running) {
+      // (the song from bar 1 on the game's next bar line: nothing till then)
+      this.fuseBegun = true;
+      const next = Math.ceil(ahead / barBeats - 1e-6) * barBeats;
+      this.start = next; s.playFrom(0, t + ((next - ahead) * 60) / Math.max(1, f.bpm)); this.drifted = false;
+    }
+    if (f.fuse !== this.fuse) {
+      for (const lc of this.lowCut) {
+        const fq = lc.frequency, from = Math.max(TUNE_FUSE.open, Math.min(TUNE_FUSE.cutoff, fq.value));
+        fq.cancelScheduledValues(t); fq.setValueAtTime(from, t); fq.exponentialRampToValueAtTime(f.fuse ? TUNE_FUSE.cutoff : TUNE_FUSE.open, t + TUNE_FUSE.sweep);
+      }
+      this.fuse = f.fuse;
     }
     if (f.mask !== s.damage.settings.mask) s.setDamage({ mask: f.mask });
     if (f.room !== this.room) {

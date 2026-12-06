@@ -141,11 +141,12 @@ export class Sequencer {
     this.schedule();
   }
 
-  /** Play from the song's beat `beat`, now (on another clock's beat: `follow` keeps it there). */
-  playFrom(beat: number): void {
+  /** Play from the song's beat `beat` at the clock's time `at` (now, or a moment ahead: nothing sounds till then), on another
+   *  clock's beat (`follow` keeps it there). */
+  playFrom(beat: number, at = this.ctx.currentTime): void {
     this.stop();
     this.setTune(this.tune?.parts ?? null, this.tune?.barBeats);
-    this.anchorTime = this.ctx.currentTime; this.anchorBeat = beat; this.scheduledTo = beat;
+    this.anchorTime = Math.max(this.ctx.currentTime, at); this.anchorBeat = beat; this.scheduledTo = beat;
     this.timer = setInterval(() => this.schedule(), EVERY);
     this.schedule();
   }
