@@ -128,7 +128,7 @@ export class Sequencer {
   setTune(parts: PlayPart[] | null, barBeats = 4): void {
     const keep = this.plan;
     this.tune = parts && { parts, barBeats };
-    this.plan = parts && new TunePlan(parts, barBeats);
+    this.plan = parts && new TunePlan(parts, barBeats, Math.random);
     if (this.plan && keep) { this.plan.intensity = keep.intensity; this.plan.wantShift = keep.wantShift; this.plan.wantMode = keep.wantMode; this.plan.root = keep.root; this.plan.wantSection = keep.wantSection; }
   }
 

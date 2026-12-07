@@ -21,6 +21,7 @@ import { MODES, modeNamed } from "../rules/modes";
 import { TUNE } from "../rules/tunePlayer";
 import { NOTE_NAMES } from "../rules/tunes";
 import { patchEditor } from "../synthLab/editor";
+import { localStore } from "../platform/storageScope";
 import { PRESETS } from "../synthLab/presets";
 import { readMix, writeMix, type TuneMix } from "../platform/audio/tuneMixes";
 import { addTune, LAB, labPatches as myPatches, samePatch, STRIP_OFF } from "../platform/audio/tuneChannels";
@@ -59,7 +60,7 @@ const DEFAULTS: Saved = { tempo: 124, master: 0, sidechain: SIDECHAIN_DEFAULTS, 
 ] };
 function load(): Saved {
   try {
-    const s = JSON.parse(localStorage.getItem(STORE) ?? "null") as Partial<Saved> | null;
+    const s = JSON.parse(localStore()?.getItem(STORE) ?? "null") as Partial<Saved> | null;
     if (s?.channels) return {
       ...structuredClone(DEFAULTS), ...s, channels: s.channels.map(c => ({ ...off, ...c })), // (saved before the sends: off)
       sidechain: { ...SIDECHAIN_DEFAULTS, ...s.sidechain }, reverb: { ...REVERB_DEFAULTS, ...s.reverb }, space: { ...SPACE_DEFAULTS, ...s.space }, damage: { mask: crusherMask(s.damage) }, tuneBuses: s.tuneBuses ?? {},
@@ -75,15 +76,15 @@ const save = () => {
     for (const c of seq.channels) { if (c.part !== null) saved.tuneMix[`${t.tune.folder}/${t.parts[c.part].part}`] = c.settings; }
     saved.tuneBuses[t.tune.folder] = { master: saved.master, reverb: saved.reverb, sidechain: saved.sidechain };
   } else if (seq) saved.channels = seq.channels.map(c => c.settings);
-  try { localStorage.setItem(STORE, JSON.stringify(saved)); } catch { /* storage refused */ }
+  try { localStore()?.setItem(STORE, JSON.stringify(saved)); } catch { /* storage refused */ }
   mixButton();
 };
 /** A patch kept with the synth lab's own (read afresh, so a synth lab open in another tab loses nothing). */
 function keepInLab(p: SynthPatch): void {
   try {
-    const lab = (JSON.parse(localStorage.getItem(LAB) ?? "null") ?? {}) as { mine?: SynthPatch[] };
+    const lab = (JSON.parse(localStore()?.getItem(LAB) ?? "null") ?? {}) as { mine?: SynthPatch[] };
     lab.mine = [...(lab.mine ?? []).filter(m => m.name !== p.name), p];
-    localStorage.setItem(LAB, JSON.stringify(lab));
+    localStore()?.setItem(LAB, JSON.stringify(lab));
   } catch { /* storage refused */ }
 }
 

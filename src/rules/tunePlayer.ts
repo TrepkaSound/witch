@@ -51,6 +51,7 @@ interface BarPick { file: PartFile | null; v: number; start: number }
 const REST = (bar: number): BarPick => ({ file: null, v: -1, start: bar });
 
 /** A variation's notes by the bar they start in (a note a 32nd early belongs to the next bar). */
+// module-state: a cache keyed by the variation itself, the same notes every time
 const byBar = new WeakMap<MidiBlock, BlockNote[][]>();
 function notesByBar(b: MidiBlock): BlockNote[][] {
   let out = byBar.get(b);
@@ -81,7 +82,7 @@ export class TunePlan {
   private decided = 0;
   private lastChange = 0;
 
-  constructor(readonly parts: PlayPart[], readonly barBeats: number, private rand: () => number = Math.random) {
+  constructor(readonly parts: PlayPart[], readonly barBeats: number, private rand: () => number) {
     this.bars = parts.map(() => []);
     this.current = parts.map(() => -1);
     this.counts = parts.map(() => 0);

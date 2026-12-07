@@ -5,6 +5,7 @@ import { INIT_PATCH, type SynthPatch } from "./monosynth";
 import type { Sequencer } from "./sequencer";
 import { FADER_MIN, type ChannelSettings, type Source } from "./sequencerChannel";
 import type { Tune, TuneChannel, TunePart } from "./tunes";
+import { localStore } from "../storageScope";
 import { PRESETS } from "../../synthLab/presets";
 
 /** A strip at rest: 0 dB, centre, no send. */
@@ -13,7 +14,7 @@ export const STRIP_OFF = { volume: 0, pan: 0, mute: false, solo: false, send: FA
 /** The synth lab's saved patches (synth-lab.html keeps them on this browser). */
 export const LAB = "witch.synthLab";
 export function labPatches(): SynthPatch[] {
-  try { return (JSON.parse(localStorage.getItem(LAB) ?? "null") as { mine?: SynthPatch[] } | null)?.mine ?? []; } catch { return []; }
+  try { return (JSON.parse(localStore()?.getItem(LAB) ?? "null") as { mine?: SynthPatch[] } | null)?.mine ?? []; } catch { return []; }
 }
 
 /** The same sound (a patch saved before a knob was added gets that knob's default). */

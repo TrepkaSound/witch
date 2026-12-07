@@ -4,6 +4,7 @@
 import { INIT_PATCH, Monosynth, type SynthPatch } from "../platform/audio/monosynth";
 import { patchEditor } from "./editor";
 import { PRESETS } from "./presets";
+import { localStore } from "../platform/storageScope";
 
 const STORE = "witch.synthLab";
 const $ = <T extends HTMLElement>(sel: string) => document.querySelector<T>(sel)!;
@@ -16,11 +17,11 @@ const el = <K extends keyof HTMLElementTagNameMap>(tag: K, attrs: Record<string,
 
 interface Saved { patch: SynthPatch; mine: SynthPatch[] }
 function load(): Saved {
-  try { const s = JSON.parse(localStorage.getItem(STORE) ?? "null") as Saved | null; if (s?.patch) return { patch: { ...INIT_PATCH, ...s.patch }, mine: s.mine ?? [] }; } catch { /* none */ }
+  try { const s = JSON.parse(localStore()?.getItem(STORE) ?? "null") as Saved | null; if (s?.patch) return { patch: { ...INIT_PATCH, ...s.patch }, mine: s.mine ?? [] }; } catch { /* none */ }
   return { patch: { ...INIT_PATCH }, mine: [] };
 }
 const saved = load();
-const save = () => { try { localStorage.setItem(STORE, JSON.stringify(saved)); } catch { /* storage refused */ } };
+const save = () => { try { localStore()?.setItem(STORE, JSON.stringify(saved)); } catch { /* storage refused */ } };
 
 let synth: Monosynth | null = null;
 let starting: Promise<Monosynth> | null = null;
