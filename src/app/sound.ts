@@ -26,6 +26,7 @@ import { potionStrength } from '../render/potionEffects';
 import { potionSettings } from '../rules/potionSettings';
 
 import { PotionFilter } from '../platform/audio/potionFilter';
+import { TunesInGame, tuneParam } from "./gameTunes";
 
 export class Sound {
   private ordinary = 1;
@@ -39,6 +40,9 @@ export class Sound {
   }
   audio: AudioContext | null = null;
   music: Music | null = null;
+  /** The composer's tunes in place of the music (?tune: app/gameTunes.ts). */
+  tunes: TunesInGame | null = null;
+  private readonly tuneWanted = tuneParam();
   sfx: Sfx | null = null;
   sfxCues: SfxCues | null = null;
   /** The ley line's drawn current link (the view's), for the pulse's fizz (SfxCues.leyLink). */
@@ -128,7 +132,8 @@ export class Sound {
     const fresh = !this.audio;
     this.audio ??= this.context(); void this.audio.resume();
     const t1 = performance.now();
-    if (!this.music && tuning.music.on) { this.music = new Music(this.audio, tuning.music.volume * this.level, this.playing, this.seed, tuning.music.src, musicAhead(), this.potionOutput()); this.voices(); }
+    if (!this.music && tuning.music.on && this.tuneWanted === null) { this.music = new Music(this.audio, tuning.music.volume * this.level, this.playing, this.seed, tuning.music.src, musicAhead(), this.potionOutput()); this.voices(); }
+    if (this.tuneWanted !== null && !this.tunes) this.tunes = new TunesInGame(this.audio, this.potionOutput(), this.tuneWanted);
     this.music?.setOrdinaryGain(this.potionMusic);
     const t2 = performance.now();
     this.ensureSfx();
@@ -234,6 +239,7 @@ export class Sound {
     if (lost) { this.beatShifts++; this.beatShifted += lost; }
     this.music?.update(mix, labCue, pv ? pv.time : game.clock.time, pv ? pv.clock : game.beat, pv ? true : !game.clock.paused, this.tuning.music, pv ? 1 : game.timeScale ?? 1, pv ? 0 : partyOverEase(game, OVER_DEBUG), pv || !game.witch.perch ? 0 : slowAmount(game.timeScale ?? 1, slowest(this.tuning))); // (the world slowed in a legend's circle or the treehouse: the music with it, and muffled there)
     if (this.lab && this.music?.engine && this.audio) this.lab.frame(this.music.engine, this.audio);
+    if (this.tunes && this.audio) this.tunes.update(game, cue, this.tuning.music.volume * this.level * this.potionMusic, (this.audio.baseLatency ?? 0) + ((this.audio as AudioContext & { outputLatency?: number }).outputLatency ?? 0), !game.clock.paused && this.audio.state === "running");
     const t2 = performance.now();
     if (this.sfxCues) this.sfxCues.leyLink = this.leyLink;
     if (!game.clock.paused) this.sfxCues?.update(game, game.clock.time);

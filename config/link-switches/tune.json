@@ -1,0 +1,10 @@
+{
+ "name": "tune",
+ "values": [
+  "",
+  "<name>"
+ ],
+ "does": "The composer's tunes (music/tunes/, through the sequencer) play in place of the game's music: the first tune, or the one named (e.g. house1); on the game's beat, from the nearest playing soundsystem, its intensity and section from the night, with a panel to watch and override them (docs/notes/sequencer.md, In the game).",
+ "group": "debug",
+ "since": "2026-12-05"
+}

@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sequencer</title>
+  <!-- The sequencer dashboard (the composer, 2026-12-03; docs/notes/sequencer.md): MIDI blocks from music/midi/ looped on channels
+       (drum kits, the synth) through a simple mixer. The sequencer: src/platform/audio/sequencer.ts; the page: src/sequencerLab/page.ts. -->
+  <style>
+    :root { color-scheme: dark; --bg: #0d0b14; --panel: #17131f; --line: #2c2538; --ink: #e9e3f5; --dim: #9c92b0; --accent: #c9a6ff; --hot: #ff5d6c; --ok: #7fe0a6; }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--bg); color: var(--ink); font: 14px/1.35 system-ui, -apple-system, sans-serif; }
+    header { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; padding: 14px 18px; border-bottom: 1px solid var(--line); }
+    h1 { font-size: 18px; margin: 0 10px 0 0; }
+    button, select, input[type=number], input[type=text] { background: var(--panel); color: var(--ink); border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; font: inherit; }
+    button { cursor: pointer; }
+    button:hover, select:hover { border-color: var(--accent); }
+    #play { min-width: 84px; font-weight: 600; }
+    #play.on { background: var(--accent); color: var(--bg); border-color: var(--accent); }
+    #tempo { width: 72px; }
+    #pos { font-variant-numeric: tabular-nums; font-size: 18px; min-width: 120px; color: var(--accent); }
+    .grow { flex: 1; }
+    main { padding: 16px 18px 24px; }
+    #strips { display: flex; flex-wrap: wrap; gap: 12px; align-items: stretch; }
+    .strip { width: 190px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px; display: flex; flex-direction: column; gap: 8px; }
+    .strip.master { border-color: var(--accent); }
+    .strip.bus { border-color: #4a3d60; }
+    .bits { display: grid; grid-template-columns: repeat(4, 1fr); gap: 2px 4px; font-size: 11px; font-variant-numeric: tabular-nums; }
+    .bits label { display: flex; align-items: center; gap: 2px; margin: 0; }
+    .bits input { margin: 0; }
+    .note { font-size: 11px; color: var(--dim); }
+    button.p { font-size: 12px; padding: 4px 6px; }
+    button.p.on { background: #f2d65b; color: var(--bg); border-color: #f2d65b; }
+    .meter.gr i { background: #f2b35b; }
+    .strip input[type=text] { width: 100%; font-weight: 600; }
+    .strip select { width: 100%; }
+    .strip label { font-size: 12px; color: var(--dim); display: flex; flex-direction: column; gap: 3px; }
+    .row { display: flex; gap: 6px; align-items: center; }
+    .row button { flex: 1; padding: 4px 0; }
+    button.m.on { background: #f2b35b; color: var(--bg); border-color: #f2b35b; }
+    button.s.on { background: var(--ok); color: var(--bg); border-color: var(--ok); }
+    input[type=range] { width: 100%; accent-color: var(--accent); }
+    .val { font-size: 12px; color: var(--dim); font-variant-numeric: tabular-nums; text-align: right; }
+    .meter { height: 10px; background: #0a0810; border-radius: 3px; overflow: hidden; position: relative; }
+    .meter i { position: absolute; left: 0; top: 0; bottom: 0; width: 0; background: linear-gradient(90deg, var(--ok) 0 70%, #f2d65b 70% 88%, var(--hot) 88%); }
+    .clip { font-size: 11px; padding: 2px 6px; border-radius: 4px; background: #241d2e; color: var(--dim); cursor: pointer; text-align: center; }
+    .clip.on { background: var(--hot); color: #fff; }
+    .remove { background: none; border: none; color: var(--dim); padding: 0; font-size: 12px; text-align: left; }
+    .remove:hover { color: var(--hot); }
+    .help { color: var(--dim); font-size: 12px; margin-top: 14px; }
+    #problems { color: #f2b35b; font-size: 12px; margin-top: 8px; white-space: pre-line; }
+    .source { display: flex; flex-direction: column; gap: 4px; }
+    button.ed { font-size: 12px; padding: 3px 8px; }
+    button.ed.on { background: var(--accent); color: var(--bg); border-color: var(--accent); }
+    /* the patch editor: a drawer at the bottom, the mixer still in view above it */
+    #editor { position: fixed; left: 0; right: 0; bottom: 0; max-height: 52vh; overflow: auto; background: #120f1a; border-top: 2px solid var(--accent); padding: 10px 18px 16px; z-index: 4; }
+    #editor[hidden] { display: none; }
+    body.editing main { padding-bottom: 54vh; }
+    #editor header { padding: 0 0 8px; border: none; gap: 10px; }
+    #editorTitle { font-weight: 600; color: var(--accent); }
+    #editorPanels { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 10px; }
+    .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; }
+    .panel h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .08em; color: var(--accent); margin: 0 0 8px; }
+    .panel .row { display: grid; grid-template-columns: 110px 1fr 72px; align-items: center; gap: 8px; min-height: 30px; }
+    .panel .row .val { color: var(--dim); font-variant-numeric: tabular-nums; text-align: right; font-size: 12px; }
+    .panel .row input[type=checkbox] { justify-self: start; accent-color: var(--accent); width: 18px; height: 18px; }
+    .panel .row.off { opacity: .4; }
+    .choice { grid-column: 2 / 4; display: flex; flex-wrap: wrap; gap: 4px; }
+    .choice button { background: var(--bg); color: var(--dim); border-radius: 5px; padding: 3px 8px; font-size: 12px; }
+    .choice button.on { color: var(--bg); background: var(--accent); border-color: var(--accent); }
+    #tuneBar { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; padding: 8px 18px; border-bottom: 1px solid var(--line); }
+    #tuneBar[hidden] { display: none; }
+    #tuneBar label { display: flex; gap: 6px; align-items: center; color: var(--dim); }
+    #tuneBar label.inline { flex-direction: row; }
+    #tuneBar label.inline input { width: 160px; accent-color: var(--accent); }
+    #tuneBar button.changed { background: var(--accent); color: var(--bg); border-color: var(--accent); }
+    #tuneBar button:disabled { color: var(--dim); cursor: default; }
+    #tuneBar .mixNote { color: #f2b35b; font-size: 12px; }
+    #tuneBar input[type=number] { width: 56px; text-align: center; }
+    #tuneBar label button { padding: 4px 9px; }
+    .spacePad svg { width: 100%; aspect-ratio: 1; display: block; touch-action: none; cursor: crosshair; outline: none; }
+    .spacePad svg:focus-visible { outline: 1px solid var(--accent); border-radius: 50%; }
+    .spacePad .rim { fill: var(--bg); stroke: #6b5d86; stroke-width: 0.014; }
+    .spacePad .ring { fill: none; stroke: #6b5d86; stroke-width: 0.008; stroke-dasharray: 0.03 0.025; }
+    .spacePad .ringLabel, .spacePad .ahead { fill: var(--dim); font-size: 0.085px; }
+    .spacePad .ahead { text-anchor: middle; }
+    .spacePad .zone { fill: #4a3d60; opacity: 0.55; }
+    .spacePad .head { fill: var(--dim); }
+    .spacePad .dot { fill: var(--accent); stroke: var(--bg); stroke-width: 0.015; }
+    .spacePad .val { font-size: 12px; color: var(--dim); text-align: center; margin-top: 4px; }
+    .part { font-size: 12px; color: var(--dim); display: flex; flex-direction: column; gap: 2px; }
+    .part .now { color: var(--accent); font-variant-numeric: tabular-nums; min-height: 1.3em; }
+    .part .now.flash { animation: flash .6s ease-out; }
+    @keyframes flash { from { color: #fff; } to { color: var(--accent); } }
+    #start { position: fixed; inset: 0; background: rgba(13, 11, 20, .82); display: grid; place-items: center; font-size: 18px; cursor: pointer; z-index: 5; }
+    #start[hidden] { display: none; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>🎛️ Sequencer</h1>
+    <button id="play" type="button">▶ Play</button>
+    <label>Tempo <input id="tempo" type="number" min="20" max="300" step="0.5"> BPM</label>
+    <span id="pos">Bar 1 · 1</span>
+    <span class="grow"></span>
+    <button id="addDrums" type="button">+ Drum channel</button>
+    <button id="addSynth" type="button">+ Synth channel</button>
+  </header>
+  <div id="tuneBar" hidden></div>
+  <main>
+    <div id="strips"></div>
+    <div id="problems"></div>
+    <p class="help">Space plays and stops. Pick a tune (the folders in music/tunes/) and its channels become its parts, a strip each: every 8 bars each picks a variation near the intensity (left calm, right busy), at random, or rests (fewer play at low intensity); something changes every 8 bars. A new section, transposition or mode, picked while it plays, comes in at the next 4-bar line (drums don't move). Each channel loops its block from bar 1, lined up with the others, whatever their lengths. Blocks are the MIDI files in music/midi/; drum kits the samples in music/drumkits/; synth patches the synth lab's presets and the ones you saved there. Drum channels go straight to the master; every other channel goes through the sidechain bus, which ducks them by the Amount while a kick is over the Threshold (drum slots A and B, heard before the drum fader, so muting the drums still pumps). Each channel's reverb send is after its fader and mute. Edit patch opens a synth channel's patch with the synth lab's knobs, changing it live as it plays (balance with the patch's own volume where you can); Save to the synth lab keeps it there too. Space, after the master: drag the dot on the pad. The middle is the music as mixed; further out, the level drops 6 dB each doubling from 10 m (no floor), air takes the highs and the land's reverb comes in, and the binaural panner places it round your head (use headphones), as much as Binaural mix says; On screen fades the binaural mix to 0% (off screen: back to 100%). Option- or shift-click a fader to reset it. No limiting anywhere: the red light shows when the master goes over full scale (click it to clear).</p>
+  </main>
+  <div id="editor" hidden>
+    <header><span id="editorTitle"></span><span class="grow"></span><button id="editorSave" type="button">Save to the synth lab…</button><button id="editorClose" type="button">Close</button></header>
+    <div id="editorPanels"></div>
+  </div>
+  <div id="start">Click anywhere to start the sound</div>
+  <script type="module" src="/src/sequencerLab/page.ts"></script>
+</body>
+</html>

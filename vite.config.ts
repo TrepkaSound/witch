@@ -6,6 +6,7 @@ import { artHash as artHashOf, artFingerprintMap, overrideFiles as overridesAt }
 import { changelogBatches } from "./tools/changelogBatches";
 import { houseStanding } from "./tools/houseStanding";
 import { mockingTests } from "./tools/ci/mockingTests.mjs";
+import { tuneMix } from "./tools/tuneMix";
 
 // base "./": the same build works at the site's root and under /pr-<number>/.
 // The build's version, shown in the corner: the Pages workflow sets these; local builds say "dev".
@@ -58,7 +59,7 @@ const versionFile = () => ({
 const TESTS = ["src/**/*.test.ts", "tools/bench/*.test.ts", "tools/shots/*.test.ts", "tools/docs/*.test.ts", "tools/config/*.test.ts", "tools/ci/*.test.ts", "tools/checks/*.test.ts"];
 const mocking = mockingTests(".").filter(f => !f.startsWith("tools/") || /^tools\/(bench|shots|docs|config|ci|checks)\/[^/]+$/.test(f));
 const define = () => ({ __BUILD__: JSON.stringify(sha ? `${version} · ${sha}` : version), __ART_HASH__: JSON.stringify(artHash), __ART_KIND_HASHES__: JSON.stringify(artKindHashes) });
-const plugins = () => [artOverrides(), configNotes(), versionFile(), changelogBatches(), houseStanding()];
+const plugins = () => [artOverrides(), configNotes(), versionFile(), changelogBatches(), houseStanding(), tuneMix()];
 const worker = () => ({ format: "es" as const, plugins: () => [artOverrides(), configNotes()] });
 // The rules tests build whole maps and play out fights and waves: CPU-bound seconds each, many more
 // under load (a smoke run or CI's busy runners), so vitest's 5 s default made them time out at random.
@@ -81,7 +82,7 @@ export default defineConfig({
   base: "./",
   define: define(),
   // (two pages: the game, and the sea chart: chart.html, wave 2 part C)
-  build: { target: "es2022", chunkSizeWarningLimit: 1200, rollupOptions: { input: { main: "index.html", chart: "chart.html", treehouseEditor: "treehouse-editor.html" } } },
+  build: { target: "es2022", chunkSizeWarningLimit: 1200, rollupOptions: { input: { main: "index.html", chart: "chart.html", treehouseEditor: "treehouse-editor.html", synthLab: "synth-lab.html", sequencer: "sequencer.html" } } },
   plugins: plugins(),
   worker: worker(),
   test: { reporters: process.env.GITHUB_ACTIONS === "true" ? ["default", "./tools/ci/vitest-reporter.mjs"] : ["default"], maxWorkers: availableParallelism(),
